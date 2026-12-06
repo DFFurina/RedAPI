@@ -1,68 +1,53 @@
-# RedAPI 接口细节
+# 各站接口实录
 
-`/docs` 有自动生成的 OpenAPI，这里只写文档里看不出来的东西：上游怎么翻页、哪些字段是补的、下载链路怎么走。
+`/docs` 里有 OpenAPI，能看参数不能看坑。这里记的是抓的时候摸出来的东西，哪个参数不能多传、哪个字段是白捡的、下载到底跳到哪去。
 
-## uid 规则
+## uid
 
-`{source}:{id}`。冒号后面是上游自己的 id 原样保留，不再加工。
+统一 `来源:id`，冒号后面是人家自己的 id，不改。
 
-| 来源 | id 形态 | 例子 |
-|------|---------|------|
-| mcschematic | UUIDv7 | `mcschematic:01a24793-e801-7010-b7d0-ba9233a70368` |
-| mcimg | postId 数字 | `mcimg:12852` |
-| redstonearchive | UUIDv4 | `redstonearchive:e597013b-673f-44ea-9cad-d3095b2fea7d` |
+| 来源 | id 长什么样 | 例子 |
+|:---|:---|:---|
+| mcschematic | UUIDv7 | `mcschematic:01a24793-e801-...` |
+| mcimg | postId | `mcimg:12852` |
+| redstonearchive | UUIDv4 | `redstonearchive:e597013b-...` |
 | redenmc | key 字符串 | `redenmc:yisibite-world-eater-v4` |
 | openstmc | sub_id | `openstmc:sub-1782403150143` |
-| library | 文件名去扩展 | `library:MC原版总统山` |
+| library | 文件名去扩展名 | `library:MC版 总统山` |
 
-`library` 的 id 如果撞名（同文件名不同目录），后面的加 `~2`、`~3`，规则在 `scripts/build_index.py` 里。
+`library` 撞名的话后面的加 `~2`、`~3`，规则在 `scripts/build_index.py` 里。
 
-`/v1/items/{uid}` 也接受裸 id，不带前缀时会挨个源试一遍，慢，能带就带。
+`/v1/items/{uid}` 也吃裸 id，不带前缀时会挨个源试，慢，能带就带。
 
-### library 两种模式
+## mcschematic
 
-投影库单独放在 `DFFurina/RedAPI-Library`，主仓库里没有这些文件。适配器有两种跑法：
-
-- **本地**：设 `REDAPI_LIBRARY` 指向 clone 下来的目录，`index.json` 和投影文件都读盘；
-- **远端**：没设就按镜像顺序去取 `index.json`，缓存到 `~/.cache/redapi/library-index.json`（TTL 一天），
-  下载时再逐个镜像试具体文件。镜像清单和冷却逻辑在 `redapi/gh.py`，实测记录见 [MIRRORS.md](MIRRORS.md)。
-
-远端模式下 `/v1/items/library:X/download` 会依次试 `raw` → `jsdelivr` → `gh-proxy` → `ghfast`，
-前面挂了自动换下一个，全挂才报 502。`/v1/health` 里的 `library` 字段会告诉你当前是哪种模式。
-
-## 各源实录
-
-### mcschematic — `https://www.mcschematic.top/api/v1`
-
-最正规的一个。列表：
+`https://www.mcschematic.top/api/v1`，最正规的一个。
 
 ```
 GET /api/v1/blueprints?page=1&limit=24&q=&category=&sort=&format=&contentTag=&mod=&gameVersion=
 ```
 
-`limit` 上限 60；`sort` 取 `latest|oldest|popular|least_popular|featured`；`gameVersion` 用 family 形式（`java-1.21`，不是 `1.21`）。
+`limit` 最大 60。`sort` 取 `latest` `oldest` `popular` `least_popular` `featured`。`gameVersion` 得写 family 那种，`java-1.21` 行，`1.21.1` 不行，会 400。
 
-**参数校验是白名单式的**，多传一个它不认识的 query 直接 `400 INVALID_REQUEST`。比如 `acquisition=free` 网页上有、接口不认。加参数前先试。
+**它对参数是白名单校验的**，多塞一个它没见过的 query 就 `400 INVALID_REQUEST`。网页上那个 `?acquisition=free` 接口根本不认，别照抄。加参数前先试。
 
-响应 `{items[], totalCount, page, pageSize, totalPages}`。
+返回 `{items[], totalCount, page, pageSize, totalPages}`。
 
-详情 `/api/v1/blueprints/{id}` 里多了 `trustedAnalysis`，是站点自己解析 litematic 得到的：`dimensions{x,y,z}`、`sourceBlockCount`、`paletteSize`、`materials[{blockId,count}]`。这些是白捡的，直接塞进 `extra.materials`。
+详情 `/api/v1/blueprints/{id}` 里多一个 `trustedAnalysis`，是站点自己解 litematic 得到的：`dimensions`、`sourceBlockCount`、`paletteSize`、`materials[{blockId,count}]`。这些白捡，直接塞进 `extra.materials`。
 
-下载 `/api/v1/blueprints/{id}/versions/{n}/download`，`Content-Type: application/octet-stream`，body 是 gzip 的 litematic，不校验登录。
+下载 `/api/v1/blueprints/{id}/versions/{n}/download`，直接回 gzip 的 litematic，不查登录。
 
-其它：`/api/v1/categories`（86 个）、`/api/v1/creators`、`/api/v1/site-capabilities`。
+另外 `/api/v1/categories`（86 个）、`/api/v1/creators`、`/api/v1/site-capabilities` 都能直接打。
 
-### mcimg — `https://mcimg.com/shimu/api/forum`
+## mcimg
 
-若依（RuoYi）论坛那套。列表：
+`https://mcimg.com/shimu/api/forum`，若依那套。
 
 ```
 GET /shimu/api/forum/post/list?pageNum=1&pageSize=20&categoryId=&keyword=&orderByColumn=hotScore&isAsc=desc
 ```
 
-响应是 `{total, code, msg, rows[]}`，注意是 `rows` 不是 `items`。
-
-详情 `GET /shimu/api/forum/post/{postId}`，返回 `{data:{...}}`。
+返回 `{total, code, msg, rows[]}`，是 `rows` 不是 `items`。详情 `GET /shimu/api/forum/post/{postId}`，外面再包一层 `{data:{...}}`。
 
 **附件在正文 HTML 里**，长这样：
 
@@ -71,35 +56,35 @@ GET /shimu/api/forum/post/list?pageNum=1&pageSize=20&categoryId=&keyword=&orderB
      data-url="/profile/upload/2026/12/06/星茶会_20261206062002A051.litematic">
 ```
 
-适配器用正则把 `re-file` 节点整个抠出来，取 `data-url` 补成绝对地址。正文里没有附件节点时退一步找裸的 `/profile/upload/*.litematic` 链接。一个帖子可以挂多个附件，全在 `extra.files` 里。
+正则把 `re-file` 整个节点抠出来取 `data-url`，补成绝对地址就行。没这个节点的帖子，退一步找裸的 `/profile/upload/*.litematic`。一个帖子能挂好几个附件，全放 `extra.files`。
 
-分类 `/shimu/api/forum/category/list`，是个两层树，`parentId=0` 是根。
+分类 `/shimu/api/forum/category/list` 是两层的树，`parentId=0` 是根。
 
-### redstonearchive — `https://www.redstonearchive.top/api`
+## redstonearchive
+
+`https://www.redstonearchive.top/api`。
 
 ```
 GET /api/doors?page=1&per_page=24&category=&sort=&edition=&q=
 ```
 
-`sort` 取 `latest|downloads|likes|favorites|views`；`edition` 是 `java`/`bedrock`；`category` 是 `me|di|mo|sd|gm|cs`（机械、数字电路、移动机械、存储物流、游戏机制、客户端）。
+`sort` 取 `latest` `downloads` `likes` `favorites` `views`，`edition` 是 `java` / `bedrock`，`category` 是 `me` `di` `mo` `sd` `gm` `cs`（机械、数字电路、移动机械、存储物流、游戏机制、客户端）。
 
-响应 `{doors[], page, per_page, has_more, total}`。条目里 `size` 是 `[x,y,z]` 数组，`files` 是可用文件类型列表（`close`/`open`/`preview`/`bundle`），`file_formats` 是类型到格式的映射。门类作品有开/关两个状态，所以两个文件。
+返回 `{doors[], page, per_page, has_more, total}`。条目里 `size` 是 `[x,y,z]` 数组，`files` 列出有几个文件（门类有开、关两份，还有 bundle），`file_formats` 是类型到后缀的映射。
 
-下载 `GET /api/doors/{id}/file/{kind}`，直接回 `application/octet-stream`。
+下载 `/api/doors/{id}/file/{kind}`，回二进制。**响应头里有两个文件名**，`filename="structure"` 那个没后缀，真正的名字在 `filename*=UTF-8''...` 里，取后者。
 
-它没有分类接口，`/api/categories` 是 404。分类计数藏在 `/api/stats` 里，适配器拿那个拼。
+它没有分类接口，`/api/categories` 是 404。分类计数藏在 `/api/stats` 里，只能拿那个拼。
 
-`file` 响应头里带的 `filename="structure"` 没扩展名，另一个 `filename*=UTF-8''...` 才是真名。适配器优先取后者。
+## redenmc
 
-### redenmc — `https://redenmc.com/api/mc-services`
-
-这个跟别的不一样：**它不是文件仓库，是生成器**。
+`https://redenmc.com/api/mc-services`。这个跟别的不一样，**它不是文件仓库，是生成器**。
 
 ```
 GET /api/mc-services/yisibite/?lang=zh_cn&page=1&pageSize=18&order=downloads
 ```
 
-`order` 取 `downloads|createdAt|random-extra|upVotes`。响应 `{d[], count, downloads}`。
+`order` 取 `downloads` `createdAt` `random-extra` `upVotes`，返回 `{d[], count, downloads}`。
 
 条目里最关键的是 `conditions`：
 
@@ -107,86 +92,89 @@ GET /api/mc-services/yisibite/?lang=zh_cn&page=1&pageSize=18&order=downloads
 {"x": ["max(2006)", "mod(6,0)", "min(30)"], "y": [], "z": ["max(2006)", "min(80)"]}
 ```
 
-意思是这个投影的 x 长度必须满足「不超过 2006、6 的倍数、不小于 30」。真实下载是：
+意思是这个投影的 x 必须不超过 2006、是 6 的倍数、不小于 30。真实下载是：
 
 ```
 GET /api/mc-services/yisibite/{key}?xSize=126&zSize=126
 ```
 
-回 `302` 到生成的 `.litematic`。不带 `xSize` 就是 `{"error":"Missing xSize"}`。
+不带 `xSize` 就是 `{"error":"Missing xSize"}`，条件不满足会告诉你哪条不满足，比如 `Condition: xSize % 6 == 0`。条件表达式只见过 `max(N)` `min(N)` `mod(M,R)` 三种写法，`_pick_size` 从较小值往上试，第一个同时满足全部条件的就用。y 轴不用管，站点只认 x 和 z。
 
-**302 指向的是夸克网盘分享页**（`https://pan.quark.cn/s/xxxx`），不是文件。分享页匿名请求会被 Quark 挡：
+**但 302 跳过去的是夸克分享页，不是文件。**
+
+```
+302  location: https://pan.quark.cn/s/05746cdf208c
+```
+
+分享页匿名请求会被夸克挡掉：
 
 ```
 POST /1/clouddrive/file/download  ->  401 require login [pc web guest only allows single image]
 ```
 
-所以 `download` 这条路默认走不通，会返回 404 并明确写出分享地址。`/source` 端点会老老实实给出 `kind=pan` 和那个链接。设了 `REDAPI_QUARK_COOKIE` 之后解析器能换出直链，`download` 就通了。
+所以 `/download` 这条路默认走不通，我给成 404 并写明原因，另开 `/source` 老实返回 `kind=pan` 加那个链接。设了 `REDAPI_QUARK_COOKIE` 之后解析器能换出直链。
 
-适配器按 `conditions` 算了一个合法值填进 `extra.generated_size`，想改尺寸直接改 `download_url` 的 query 就行，别绕。条件只有 `max(N)` / `min(N)` / `mod(M,R)` 三种写法，`_pick_size` 从较小值往上试，第一个同时满足全部条件的就用。
+搜索走另一条：`/api/mc-services/litematica/search?q=&lang=zh_cn&page=&pageSize=`。标签在 `/api/mc-services/tags`，318 个，`type` 分 `Category` 和 `Feature`。
 
-搜索走另一条：`/api/mc-services/litematica/search?q=&lang=zh_cn&page=&pageSize=`。
+## openstmc
 
-标签 `/api/mc-services/tags`，318 个，`type` 分 `Category` 和 `Feature`。
-
-### openstmc — `https://openstmc.com`
-
-SPA，没有列表接口。归档页 `/archive` 是 SSR 的，全部数据塞在一个 script 里：
+`https://openstmc.com`，SPA，没有列表接口。归档页 `/archive` 是 SSR 的，全量数据塞在一个 script 里：
 
 ```html
 <script id="vike_pageContext" type="application/json">{...}</script>
 ```
 
-`data.items` 是数组，94 条，字段 `id name author tags description category preview display thumb filename sub_id`。
+`data.items` 是数组，94 条，字段 `id name author tags description category preview display thumb filename sub_id`。那个 `data.dict` 是序列化用的字典，跟数据无关，别去解它。
 
-下载 `GET /api/download?id={sub_id}`，预览 `/content/{分类路径}/thumb.webp`。
+下载 `GET /api/download?id={sub_id}`，会 302 到 `https://cdn.openstmc.com/https:/raw.githubusercontent.com/OpenST-mc/archive/...`。两层坑：一是它的 CDN 挑 UA，非浏览器 UA 回 429；二是 302 那个域名不在白名单里会被自己的 SSRF 挡掉。
 
-站点对连续请求 429，适配器把这份 JSON 读一次缓存在进程里，之后翻页/搜索都在内存里做。
+站点对连续请求会 429，所以适配器把这份 JSON 读一次缓存在进程里，翻页和搜索都在内存里做。
 
-### konata — `https://www.konata.cn/wiki`
+## konata
 
-站点直接连会 RST（握手中断，不是 403）。默认走 `https://r.jina.ai/{原 url}` 拿 Markdown，`REDAPI_KONATA_DIRECT=1` 可以切回直连。
+`https://www.konata.cn/wiki`。直连会 RST，握手就断，不是 403。默认走 `https://r.jina.ai/{原 url}` 拿 Markdown，`REDAPI_KONATA_DIRECT=1` 可以切回直连。
 
-百科首页 + 6 个分类页里有全部条目的链接和摘要，适配器把它们拼成一张表缓存起来；取正文时再按 slug 单独拉一页，原样把 Markdown 放进 `extra.content`，`extra.sections` 是正文里的二级标题。
+百科首页和 6 个分类页里有全部条目的链接和摘要，拼成一张表缓存起来，取正文时再按 slug 单独拉一页，原样把 Markdown 放进 `extra.content`，`extra.sections` 是正文里的二级标题。
 
-`type=wiki` 的条目没有 `download_url`，它是文档不是投影。
+分类归属有个小坑：分类页里除了自己的条目，正文还会交叉引用别的文章。**列表项是加粗锚点** `[**标题**摘要](url)`，交叉引用是普通锚点，靠这个区分才不会把条目塞错分类。
 
-## 代理下载
+`kind=wiki` 的条目没有 `download_url`，它是文档不是投影。
 
-`/v1/items/{uid}/download` 不在本地缓存，每次回源，把上游的 `Content-Type` 和 body 原样透传，只补一个 `Content-Disposition` 和 `X-RedAPI-Source`。
+## 代下载
 
-下载链路会先问适配器要**候选地址列表**（`download_candidates`），逐个试：`library` 远端模式会给出全部镜像，
-前一个失败就换下一个；其它源只有一个。
+`/v1/items/{uid}/download` 不缓存，每次回源，上游的 `Content-Type` 和 body 原样透传，只补 `Content-Disposition` 和 `X-RedAPI-Source`。
 
-代取有体积上限（默认 128 MB），超了直接断开——上游突然返回一个大文件不会把内存吃光。
+链路是先跟适配器要**候选地址列表**（`download_candidates`），逐个试。`library` 远端模式会给全部镜像，前一个挂了换下一个，其它源只有一个。
 
-`Content-Disposition` 里的文件名优先用上游给的，上游给的不带扩展名就按内容头补（`Rar!` → `.rar`，`PK` → `.zip`，gzip 的按适配器声明的格式走）。非 ASCII 文件名走 RFC5987 的 `filename*`，`filename="..."` 那个位置只放 ASCII 兜底。
+代取有体积上限，默认 128MB，超了断开，免得上游突然甩个大文件把内存吃掉。
 
-上游 4xx/5xx 时会变成 `502`，body 里带每个候选的失败原因，方便排查。
+文件名优先用上游给的。上游给的不带后缀就按内容头补，`Rar!` → `.rar`，`PK` → `.zip`，gzip 的按适配器声明的格式走。中文名走 RFC5987 的 `filename*`，`filename="..."` 那格只放 ASCII，不然 HTTP 头塞不下。
 
-## 安全边界
-
-- 出站只允许 `security._ALLOWED_HOSTS` 里的域名（上游站点 + 镜像 + 夸克），且解析结果不能落在内网网段；
-- `file://` 只在 `library` 本地模式下由适配器自己产生，且要过 `safe_path` 的前缀校验；
-- `/library/*` 静态路由只在设了 `REDAPI_LIBRARY` 且目录存在时挂载；
-- 限流按客户端 IP，默认 240 次/分钟；
-- 设了 `REDAPI_TOKEN` 后所有 `/v1/*` 要 Bearer。
+上游 4xx/5xx 变 502，body 里带每个候选的失败原因。
 
 ## /source
 
-`/v1/items/{uid}/source` 回答「这东西到底在哪」：
+`/v1/items/{uid}/source` 回答"这东西到底在哪"：
 
 ```json
 {"uid": "redenmc:loopbreakerl1-5", "source": "redenmc", "kind": "pan",
  "url": "https://pan.quark.cn/s/05746cdf208c"}
 ```
 
-`kind=file` 时 `url` 可以 `open` 出去；`kind=pan` 是网盘分享页，必须人在浏览器里点下载，客户端该做的是弹个按钮把 `url` 交给系统浏览器（Tauri 里 `tauri_plugin_opener`）。
+`kind=file` 时 url 能直接 open，`kind=pan` 是网盘分享页，得人在浏览器里点。Tauri 里就是 `tauri_plugin_opener` 弹一下。
 
 ## 跨源归并
 
-`/v1/items` 不带 `source` 时并发打所有声明了 `list` 的适配器，每个源给 `limit` 条，合起来按 `created_at` 倒序取前 `limit` 条，`total` 是各源 total 相加。
+`/v1/items` 不带 `source` 时并发打所有声明了 `list` 的适配器，每个源给 `limit` 条，合起来按 `created_at` 倒序取前 `limit` 条，`total` 是各源相加。
 
-这个排序不精确：各站时间格式不统一（有的是 ISO8601 带 Z，有的没时区，`redenmc` 干脆给毫秒时间戳字符串），只是让结果别太难看。要准就指定 `source`。
+排序不精确，各站时间格式不统一（有的 ISO8601 带 Z，有的不带，redenmc 直接给毫秒时间戳），只是让结果别太难看。要准就指定 `source`。
 
-`page` 在跨源模式下对每个源都生效，所以第 2 页是「每个源的第 2 页」，不是全局第 2 页。
+`page` 在这种模式下对每个源都生效，第 2 页是"每个源的第 2 页"，不是全局第 2 页。
+
+## 安全这边
+
+- 出站只认 `security._ALLOWED_HOSTS` 里的域名，解析结果落在内网网段也拦，防 SSRF；
+- `file://` 只有 `library` 本地模式会自己产生，还要过 `safe_path` 的前缀校验；
+- `/library/*` 静态路由只在设了 `REDAPI_LIBRARY` 且目录存在时才挂；
+- 限流按客户端 IP，默认 240 次每分钟；
+- 设了 `REDAPI_TOKEN` 之后 `/v1/*` 全要 Bearer。
