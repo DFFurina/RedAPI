@@ -163,6 +163,18 @@ class RedenMcAdapter(BaseAdapter):
             return await _quark_direct(loc)
         return loc
 
+    async def resolve_source(self, item_id: str) -> tuple[str, str]:
+        """redenmc 的文件在夸克网盘，返回分享页而不是直链。"""
+        it = await self.get_item(item_id)
+        xs = it.extra["generated_size"]["xSize"]
+        zs = it.extra["generated_size"]["zSize"]
+        r = await fetch(f"{API}/yisibite/{item_id}?xSize={xs}&zSize={zs}", follow=False,
+                        headers={"Referer": f"{B}/zh_cn/litematica"})
+        if r.status_code == 302:
+            loc = r.headers.get("location") or ""
+            return loc, ("pan" if "pan.quark.cn" in loc else "file")
+        return f"{API}/yisibite/{item_id}?xSize={xs}&zSize={zs}", "file"
+
     async def resolve_preview(self, item_id: str, index: int = 0) -> str:
         it = await self.get_item(item_id)
         if it.preview_urls:

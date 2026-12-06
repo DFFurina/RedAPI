@@ -78,6 +78,8 @@ GET /api/doors?page=1&per_page=24&category=&sort=&edition=&q=
 
 它没有分类接口，`/api/categories` 是 404。分类计数藏在 `/api/stats` 里，适配器拿那个拼。
 
+`file` 响应头里带的 `filename="structure"` 没扩展名，另一个 `filename*=UTF-8''...` 才是真名。适配器优先取后者。
+
 ### redenmc — `https://redenmc.com/api/mc-services`
 
 这个跟别的不一样：**它不是文件仓库，是生成器**。
@@ -102,7 +104,15 @@ GET /api/mc-services/yisibite/{key}?xSize=126&zSize=126
 
 回 `302` 到生成的 `.litematic`。不带 `xSize` 就是 `{"error":"Missing xSize"}`。
 
-适配器按 `conditions` 算了一个合法值填进 `extra.generated_size`，想改尺寸直接改 `download_url` 的 query 就行，别绕。
+**302 指向的是夸克网盘分享页**（`https://pan.quark.cn/s/xxxx`），不是文件。分享页匿名请求会被 Quark 挡：
+
+```
+POST /1/clouddrive/file/download  ->  401 require login [pc web guest only allows single image]
+```
+
+所以 `download` 这条路默认走不通，会返回 404 并明确写出分享地址。`/source` 端点会老老实实给出 `kind=pan` 和那个链接。设了 `REDAPI_QUARK_COOKIE` 之后解析器能换出直链，`download` 就通了。
+
+适配器按 `conditions` 算了一个合法值填进 `extra.generated_size`，想改尺寸直接改 `download_url` 的 query 就行，别绕。条件只有 `max(N)` / `min(N)` / `mod(M,R)` 三种写法，`_pick_size` 从较小值往上试，第一个同时满足全部条件的就用。
 
 搜索走另一条：`/api/mc-services/litematica/search?q=&lang=zh_cn&page=&pageSize=`。
 
@@ -134,9 +144,22 @@ SPA，没有列表接口。归档页 `/archive` 是 SSR 的，全部数据塞在
 
 `/v1/items/{uid}/download` 不在本地缓存，每次回源，把上游的 `Content-Type` 和 body 原样透传，只补一个 `Content-Disposition` 和 `X-RedAPI-Source`。
 
+`Content-Disposition` 里的文件名优先用上游给的，上游给的不带扩展名就按内容头补（`Rar!` → `.rar`，`PK` → `.zip`，gzip 的按适配器声明的格式走）。非 ASCII 文件名走 RFC5987 的 `filename*`，`filename="..."` 那个位置只放 ASCII 兜底。
+
 `library` 源是例外，直接 `FileResponse` 读盘，走 `/library/*` 静态路由也一样。
 
 上游 4xx/5xx 时会变成 `502`，body 里带状态码，方便排查。
+
+## /source
+
+`/v1/items/{uid}/source` 回答「这东西到底在哪」：
+
+```json
+{"uid": "redenmc:loopbreakerl1-5", "source": "redenmc", "kind": "pan",
+ "url": "https://pan.quark.cn/s/05746cdf208c"}
+```
+
+`kind=file` 时 `url` 可以 `open` 出去；`kind=pan` 是网盘分享页，必须人在浏览器里点下载，客户端该做的是弹个按钮把 `url` 交给系统浏览器（Tauri 里 `tauri_plugin_opener`）。
 
 ## 跨源归并
 

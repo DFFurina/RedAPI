@@ -12,7 +12,7 @@ pub mod models;
 
 pub use client::{Client, ClientBuilder, ItemQuery, Progress, WikiQuery};
 pub use error::{Error, Result};
-pub use models::{Category, Dim, Health, Item, Page, SourceInfo, Stats, WikiArticle};
+pub use models::{Category, Dim, Health, Item, Page, SourceInfo, SourceLoc, Stats, WikiArticle};
 
 /// 版本号，和 RedAPI 服务端对齐
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

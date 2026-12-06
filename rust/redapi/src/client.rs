@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::models::{Category, Health, Item, Page, SourceInfo, WikiArticle};
+use crate::models::{Category, Health, Item, Page, SourceInfo, SourceLoc, WikiArticle};
 
 const UA: &str = "RedAPI-rs/1.0 (+https://github.com/DFFurina/RedAPI)";
 
@@ -329,7 +329,7 @@ impl Client {
         Ok(got)
     }
 
-    /// 下载预览图
+    /// 预览图
     pub async fn preview_bytes(&self, uid: &str, index: usize) -> Result<Vec<u8>> {
         let url = self.url(&format!("/v1/items/{}/preview?index={}", enc(uid), index))?;
         let r = self.http.get(url).send().await?;
@@ -339,6 +339,11 @@ impl Client {
             return Err(Error::Api { status, body });
         }
         Ok(r.bytes().await?.to_vec())
+    }
+
+    /// 内容原始位置。`needs_browser()` 为真时说明在网盘上，得 open 浏览器
+    pub async fn source(&self, uid: &str) -> Result<SourceLoc> {
+        self.get_json(self.url(&format!("/v1/items/{}/source", enc(uid)))?).await
     }
 
     /// 批量下载，失败不中断，返回 (成功, 失败列表)

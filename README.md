@@ -51,6 +51,7 @@ uvicorn redapi.server:app --port 8787 --reload
 | GET | `/v1/items/{uid}` | 详情，`uid` 形如 `mcschematic:01a24793-...` |
 | GET | `/v1/items/{uid}/download` | 代理下载，流式透传上游文件 |
 | GET | `/v1/items/{uid}/preview` | 代理预览图 |
+| GET | `/v1/items/{uid}/source` | 内容原始位置，`kind=pan` 表示在网盘上要人点 |
 | GET | `/v1/categories` | 分类，可带 `source` |
 | GET | `/v1/wiki/articles` | 刻萌百科条目 |
 | GET | `/v1/wiki/articles/{id}` | 条目正文（Markdown） |
@@ -106,6 +107,7 @@ python scripts/build_index.py --root library
 ## 已知问题
 
 - **RedenMC 不是文件仓库**。它的投影由服务端按 `xSize`/`zSize` 现场生成，同一个 key 取不同尺寸是两个不同的东西。适配器按条目里的 `conditions`（`max()/min()/mod()`）挑了一个合法尺寸填进 `extra.generated_size`，想换尺寸直接改 `download_url` 的 query。
+- **RedenMC 的成品放在夸克网盘**，接口 302 过去之后要登录才能下（`401 require login`，客人只放单个图片）。所以它的 `/download` 默认会 404 并带上分享链接，`/source` 会返回 `kind=pan` + 分享页地址，让启动器给个「打开网盘」的按钮。有夸克账号的话设 `REDAPI_QUARK_COOKIE`，解析器会带上 Cookie 把直链换出来。
 - **OpenST 限流**。连续请求会 429，适配器把归档页读一次缓存在进程里，翻页不再回源。进程重启才重新拉。
 - **刻萌百科直连不通**。站点对本机 IP 直接 RST，默认走 `r.jina.ai` 读 Markdown。哪天直连能通，设 `REDAPI_KONATA_DIRECT=1` 就切回去。jina 免费额度有限，别拿它刷。
 - **MCS 蓝图站参数校验严格**，多传一个没见过的 query 就 400。适配器里是白名单，加新参数记得同步。

@@ -76,6 +76,7 @@ async def root() -> dict[str, Any]:
             "GET /v1/items/{uid}",
             "GET /v1/items/{uid}/download",
             "GET /v1/items/{uid}/preview",
+            "GET /v1/items/{uid}/source",
             "GET /v1/categories",
             "GET /v1/wiki/articles",
             "GET /v1/wiki/articles/{id}",
@@ -171,6 +172,16 @@ async def v1_preview(uid: str, index: int = 0) -> Response:
                     media_type=r.headers.get("content-type", "image/webp"),
                     headers={"Cache-Control": "public, max-age=86400",
                              "X-RedAPI-Source": adapter.id})
+
+
+@app.get("/v1/items/{uid:path}/source")
+async def v1_source(uid: str) -> dict[str, Any]:
+    """拿到条目内容的原始位置。kind=file 能直接 GET，kind=pan 是网盘分享页，得人来点。"""
+    try:
+        url, kind, adapter = await registry.resolve_source(uid)
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"uid": uid, "source": adapter.id, "kind": kind, "url": url}
 
 
 @app.get("/v1/items/{uid:path}")

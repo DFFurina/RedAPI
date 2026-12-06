@@ -121,5 +121,14 @@ async def resolve_preview(uid: str, index: int = 0) -> tuple[str, BaseAdapter]:
     return await a.resolve_preview(iid, index), a
 
 
+async def resolve_source(uid: str) -> tuple[str, str, BaseAdapter]:
+    if ":" not in uid:
+        raise KeyError("source 需要带 source 前缀的 uid")
+    src, iid = uid.split(":", 1)
+    a = get(src)
+    url, kind = await a.resolve_source(iid)
+    return url, kind, a
+
+
 def stats() -> dict[str, Any]:
     return {"sources": len(_reg), "ids": list(_reg.keys())}

@@ -83,6 +83,18 @@ let (ok, bad) = c.download_many(&uids, "D:/rtl/projections").await;
 
 `download_many` 返回 `(成功的路径列表, [(uid, 错误信息)])`，中途单个失败不影响后面的。
 
+有的条目的成品不在能直下的位置（RedenMC 放在夸克网盘），下载会失败。先把位置问出来，判断一下再决定是下载还是甩给浏览器：
+
+```rust
+let loc = c.source(&it.uid()).await?;
+if loc.needs_browser() {
+    // kind=pan，交给系统浏览器
+    open_url(&loc.url);
+} else {
+    c.download_to(&it.uid(), path).await?;
+}
+```
+
 ## Tauri command
 
 ```rust

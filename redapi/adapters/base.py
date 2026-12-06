@@ -47,3 +47,10 @@ class BaseAdapter:
 
     async def resolve_preview(self, item_id: str, index: int = 0) -> str:
         raise NotImplementedError
+
+    async def resolve_source(self, item_id: str) -> tuple[str, str]:
+        """(地址, 类型)。类型 file=能直接下，pan=网盘分享页需要人在浏览器里点。
+
+        默认就走下载链路；redenmc 这种落到网盘的会覆盖。
+        """
+        return await self.resolve_download(item_id), "file"

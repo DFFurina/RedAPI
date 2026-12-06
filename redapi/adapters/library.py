@@ -116,6 +116,12 @@ class LibraryAdapter(BaseAdapter):
         p = (it.extra.get("path") or "").replace("\\", "/")
         return f"file://{ROOT / p}"
 
+    async def resolve_source(self, item_id: str) -> tuple[str, str]:
+        """给出静态路由，比绝对磁盘路径可移植。"""
+        it = await self.get_item(item_id)
+        p = (it.extra.get("path") or "").replace("\\", "/")
+        return "/library/" + p, "file"
+
     async def resolve_preview(self, item_id: str, index: int = 0) -> str:
         it = await self.get_item(item_id)
         if it.preview_urls:

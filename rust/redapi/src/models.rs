@@ -185,6 +185,26 @@ pub struct WikiArticle {
     pub extra: serde_json::Value,
 }
 
+/// 条目内容的原始位置。kind=file 能直接 GET，kind=pan 是网盘分享页
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SourceLoc {
+    #[serde(default)]
+    pub uid: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+impl SourceLoc {
+    /// 需要人去浏览器里点，不能直接下载
+    pub fn needs_browser(&self) -> bool {
+        self.kind != "file"
+    }
+}
+
 /// 健康检查
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Health {
