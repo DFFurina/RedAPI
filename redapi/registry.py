@@ -113,6 +113,14 @@ async def resolve_download(uid: str) -> tuple[str, BaseAdapter, str]:
     return await a.resolve_download(iid), a, iid
 
 
+async def download_candidates(uid: str) -> list[str]:
+    """按优先级返回全部候选下载地址，镜像源会有多个。"""
+    if ":" not in uid:
+        raise KeyError("download 需要带 source 前缀的 uid")
+    src, iid = uid.split(":", 1)
+    return await get(src).download_candidates(iid)
+
+
 async def resolve_preview(uid: str, index: int = 0) -> tuple[str, BaseAdapter]:
     if ":" not in uid:
         raise KeyError("preview 需要带 source 前缀的 uid")

@@ -1,4 +1,8 @@
-"""RedAPI 服务入口。uvicorn redapi.server:app --port 8787"""
+"""RedAPI 服务入口。`redapi` 或 `uvicorn redapi.server:app --port 8787`。
+
+默认只听 127.0.0.1，出站只允许已知上游域名，代取的东西有体积上限。
+要对外暴露就设 REDAPI_TOKEN 再套反代，别直接把端口开出去。
+"""
 from __future__ import annotations
 
 import os
@@ -8,12 +12,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import registry
+from . import gh, registry, security
 from .adapters.konata import KonataAdapter
 from .adapters.library import LibraryAdapter, local_path
 from .adapters.mcimg import McimgAdapter
@@ -22,8 +26,11 @@ from .adapters.openstmc import OpenStmcAdapter
 from .adapters.redenmc import RedenMcAdapter
 from .adapters.redstonearchive import RedstoneArchiveAdapter
 from .http import close_client, get_client
+from .index_page import render as render_index
 
 VERSION = "1.0.0"
+HERE = Path(__file__).resolve().parent
+ASSETS = HERE.parent / "assets"
 
 
 @asynccontextmanager
@@ -35,19 +42,22 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="RedAPI",
     version=VERSION,
-    description="红石/投影社区大一统接口。聚合 MCS 蓝图站、MCIMG、红石档案馆、RedenMC、OpenSTMC、Konata Wiki，并内置本地投影库。",
+    description="红石与投影社区的大一统接口。",
     docs_url="/docs",
     redoc_url=None,
     lifespan=lifespan,
 )
 
+_cors = [o.strip() for o in os.environ.get(
+    "REDAPI_CORS", "http://localhost,http://127.0.0.1,tauri://localhost").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_cors,
+    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|tauri://localhost)$",
+    allow_methods=["GET"],
     allow_headers=["*"],
+    max_age=600,
 )
-
 
 ADAPTERS = (
     McschematicAdapter,
@@ -58,36 +68,76 @@ ADAPTERS = (
     KonataAdapter,
     LibraryAdapter,
 )
-
 for _a in ADAPTERS:
     registry.register(_a())
 
 
-@app.get("/", include_in_schema=False)
-async def root() -> dict[str, Any]:
-    return {
-        "name": "RedAPI",
-        "version": VERSION,
-        "docs": "/docs",
-        "sources": registry.sources(),
-        "endpoints": [
-            "GET /v1/sources",
-            "GET /v1/items",
-            "GET /v1/items/{uid}",
-            "GET /v1/items/{uid}/download",
-            "GET /v1/items/{uid}/preview",
-            "GET /v1/items/{uid}/source",
-            "GET /v1/categories",
-            "GET /v1/wiki/articles",
-            "GET /v1/wiki/articles/{id}",
-            "GET /v1/wiki/categories",
-        ],
-    }
+if ASSETS.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets")
 
+_lib = Path(os.environ["REDAPI_LIBRARY"]).expanduser() if os.environ.get("REDAPI_LIBRARY") else None
+if _lib and _lib.is_dir():
+    app.mount("/library", StaticFiles(directory=str(_lib), html=False), name="library")
+
+
+# ---------- 中间件 ----------
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """鉴权 + 限流 + 安全响应头。"""
+    path = request.url.path
+    guarded = path.startswith("/v1")
+
+    if guarded and security.TOKEN:
+        auth = request.headers.get("authorization", "")
+        given = auth[7:].strip() if auth.lower().startswith("bearer ") else (
+            request.query_params.get("token") or "")
+        if given != security.TOKEN:
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+
+    if guarded:
+        key = request.client.host if request.client else "?"
+        if not security.limiter.allow(key):
+            return JSONResponse({"detail": "too many requests"}, status_code=429,
+                                headers={"Retry-After": "60"})
+
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    return resp
+
+
+# ---------- 首页：调用手册 ----------
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def index() -> str:
+    return render_index(
+        version=VERSION,
+        sources=[a.info().model_dump() for a in registry.all_adapters()],
+        token_required=bool(security.TOKEN),
+        rate=security.RATE_PER_MIN,
+        library_repo=f"{gh.DEFAULT_REPO}",
+    )
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots() -> Response:
+    return Response("User-agent: *\nDisallow: /\n", media_type="text/plain")
+
+
+# ---------- 接口 ----------
 
 @app.get("/v1/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "version": VERSION, **registry.stats()}
+    return {
+        "ok": True,
+        "version": VERSION,
+        **registry.stats(),
+        "library": "local" if _lib and _lib.is_dir() else "remote",
+        "mirrors": gh.mirror_names(),
+        "auth": bool(security.TOKEN),
+    }
 
 
 @app.get("/v1/sources")
@@ -102,7 +152,7 @@ async def v1_items(
     category: str | None = None,
     sort: str | None = None,
     format: str | None = None,
-    page: int = 1,
+    page: int = Query(1, ge=1),
     limit: int = Query(24, ge=1, le=200),
 ) -> dict[str, Any]:
     try:
@@ -111,72 +161,75 @@ async def v1_items(
         )
     except KeyError as e:
         raise HTTPException(404, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)) from e
     return p.model_dump()
 
 
 @app.get("/v1/items/{uid:path}/download")
 async def v1_download(uid: str) -> Response:
     try:
-        url, adapter, iid = await registry.resolve_download(uid)
+        cands = await registry.download_candidates(uid)
     except KeyError as e:
         raise HTTPException(404, str(e)) from e
-    if url.startswith("file://"):
-        p = local_path(iid)
-        if not p:
-            raise HTTPException(404, "local file missing")
-        return FileResponse(p, filename=p.name)
-    r = await get_client().get(url)
-    if r.status_code not in (200, 206):
-        raise HTTPException(502, f"upstream {r.status_code}")
-    fmt = None
-    try:
-        fmt = (await registry.get_item(uid)).file_format
-    except Exception:
-        pass
-    name = _filename(adapter.id, iid, r.headers.get("content-disposition", ""),
-                     r.content[:8], fmt)
-    return Response(
-        content=r.content,
-        media_type=r.headers.get("content-type", "application/octet-stream"),
-        headers={"Content-Disposition": _cd(name), "X-RedAPI-Source": adapter.id},
-    )
 
+    errs: list[str] = []
+    for url in cands:
+        if url.startswith("file://"):
+            p = _safe_local(url[7:])
+            if p:
+                return FileResponse(p, filename=p.name)
+            errs.append("本地文件不存在")
+            continue
+        try:
+            r = await security.bounded_get(url, limit=security.MAX_DOWNLOAD)
+        except security.Blocked as e:
+            errs.append(str(e))
+            continue
+        except Exception as e:
+            errs.append(f"{type(e).__name__}")
+            continue
+        if r.status_code not in (200, 206):
+            errs.append(f"HTTP {r.status_code}")
+            continue
+        fmt = None
+        try:
+            fmt = (await registry.get_item(uid)).file_format
+        except Exception:
+            pass
+        name = _filename(uid, r.headers.get("content-disposition", ""), r.content[:8], fmt)
+        return Response(content=r.content,
+                        media_type=_ctype(r.headers.get("content-type")),
+                        headers={"Content-Disposition": _cd(name), "X-RedAPI-Source": uid.split(":")[0]})
 
-def _cd(name: str) -> str:
-    """RFC5987：非 ASCII 文件名走 filename*，HTTP 头只能是 latin-1。"""
-    try:
-        name.encode("latin-1")
-        return f'attachment; filename="{name}"'
-    except UnicodeEncodeError:
-        ext = "." + name.rsplit(".", 1)[-1] if "." in name else ""
-        fallback = "projection" + ext
-        return (f'attachment; filename="{fallback}"; '
-                f"filename*=UTF-8''{quote(name, safe='')}")
+    raise HTTPException(502, "上游都失败了: " + "; ".join(errs[:4]))
 
 
 @app.get("/v1/items/{uid:path}/preview")
-async def v1_preview(uid: str, index: int = 0) -> Response:
+async def v1_preview(uid: str, index: int = Query(0, ge=0, le=16)) -> Response:
     try:
         url, adapter = await registry.resolve_preview(uid, index)
     except KeyError as e:
         raise HTTPException(404, str(e)) from e
     if url.startswith("file://"):
-        p = Path(url[7:])
-        if not p.exists():
+        p = _safe_local(url[7:])
+        if not p:
             raise HTTPException(404, "preview missing")
         return FileResponse(p)
-    r = await get_client().get(url)
+    try:
+        r = await security.bounded_get(url, limit=security.MAX_PREVIEW)
+    except security.Blocked as e:
+        raise HTTPException(400, str(e)) from e
     if r.status_code != 200:
         raise HTTPException(502, f"upstream {r.status_code}")
-    return Response(content=r.content,
-                    media_type=r.headers.get("content-type", "image/webp"),
+    return Response(content=r.content, media_type=_ctype(r.headers.get("content-type"), "image/webp"),
                     headers={"Cache-Control": "public, max-age=86400",
                              "X-RedAPI-Source": adapter.id})
 
 
 @app.get("/v1/items/{uid:path}/source")
 async def v1_source(uid: str) -> dict[str, Any]:
-    """拿到条目内容的原始位置。kind=file 能直接 GET，kind=pan 是网盘分享页，得人来点。"""
+    """内容的原始位置。kind=file 能直接取，kind=pan 是网盘分享页，得人来点。"""
     try:
         url, kind, adapter = await registry.resolve_source(uid)
     except KeyError as e:
@@ -194,52 +247,10 @@ async def v1_item(uid: str) -> dict[str, Any]:
 
 @app.get("/v1/categories")
 async def v1_categories(source: str | None = None) -> list[dict[str, Any]]:
-    cats = await registry.unified_categories(source)
-    return [c.model_dump() for c in cats]
+    return [c.model_dump() for c in await registry.unified_categories(source)]
 
 
-def _filename(src: str, iid: str, cd: str, body: bytes = b"", fmt: str | None = None) -> str:
-    """优先用上游给的文件名；给的不像话就按内容头猜扩展名。"""
-    name = _from_cd(cd)
-    if name and "." in name and len(name) < 200:
-        return name
-    ext = _sniff(body) or (("." + fmt.lstrip(".")) if fmt else ".bin")
-    if name and len(name) < 120:
-        return name + ext
-    return f"{src}_{iid[:24]}{ext}"
-
-
-def _from_cd(cd: str) -> str:
-    """解析 Content-Disposition，优先 RFC5987 的 filename*。"""
-    if not cd:
-        return ""
-    m = re.search(r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)", cd)
-    if m:
-        try:
-            return unquote(m.group(1).strip().strip('"'))
-        except Exception:
-            pass
-    m = re.search(r'filename\s*=\s*"([^"]+)"', cd) or re.search(r"filename\s*=\s*([^;]+)", cd)
-    if m:
-        return m.group(1).strip().strip('"')
-    return ""
-
-
-def _sniff(b: bytes) -> str | None:
-    if not b:
-        return None
-    if b[:4] == b"Rar!":
-        return ".rar"
-    if b[:2] == b"PK":
-        return ".zip"
-    if b[:2] == b"\x1f\x8b":
-        return None  # gzip，具体是 litematic 还是 nbt 由 fmt 决定
-    if b[:3] == b"7z\xbc":
-        return ".7z"
-    return None
-
-
-@app.get("/v1/wiki/categories", include_in_schema=True)
+@app.get("/v1/wiki/categories")
 async def v1_wiki_categories() -> list[dict[str, Any]]:
     try:
         a = registry.get("konata")
@@ -252,15 +263,14 @@ async def v1_wiki_categories() -> list[dict[str, Any]]:
 async def v1_wiki_articles(
     q: str | None = None,
     category: str | None = None,
-    page: int = 1,
+    page: int = Query(1, ge=1),
     limit: int = Query(24, ge=1, le=200),
 ) -> dict[str, Any]:
     try:
         a = registry.get("konata")
     except KeyError as e:
         raise HTTPException(404, "konata adapter unavailable") from e
-    p = await a.list_items(page=page, limit=limit, q=q, category=category)
-    return p.model_dump()
+    return (await a.list_items(page=page, limit=limit, q=q, category=category)).model_dump()
 
 
 @app.get("/v1/wiki/articles/{aid:path}")
@@ -272,7 +282,72 @@ async def v1_wiki_article(aid: str) -> dict[str, Any]:
         raise HTTPException(404, str(e)) from e
 
 
-# 静态：暴露 library 目录便于直链取文件
-_lib = Path(os.environ.get("REDAPI_LIBRARY") or (Path(__file__).resolve().parents[1] / "library"))
-if _lib.exists():
-    app.mount("/library", StaticFiles(directory=str(_lib)), name="library")
+# ---------- 工具 ----------
+
+_CTYPE_SAFE = re.compile(r"^[a-z]+/[a-z0-9.+\-]+$")
+
+
+def _ctype(raw: str | None, default: str = "application/octet-stream") -> str:
+    v = (raw or "").split(";")[0].strip().lower()
+    return v if _CTYPE_SAFE.match(v) else default
+
+
+def _safe_local(path: str) -> Path | None:
+    """只允许读 library 根目录下的文件。"""
+    root = _lib
+    if not root:
+        return None
+    try:
+        p = security.safe_path(root, os.path.relpath(Path(path), root))
+    except (security.Blocked, ValueError):
+        return None
+    return p if p.is_file() else None
+
+
+def _filename(uid: str, cd: str, body: bytes = b"", fmt: str | None = None) -> str:
+    name = _from_cd(cd)
+    if name and "." in name and len(name) < 200:
+        return name
+    ext = _sniff(body) or (("." + fmt.lstrip(".")) if fmt else ".bin")
+    if name and len(name) < 120:
+        return name + ext
+    src, _, iid = uid.partition(":")
+    return f"{src}_{iid[:24]}{ext}"
+
+
+def _from_cd(cd: str) -> str:
+    if not cd:
+        return ""
+    m = re.search(r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)", cd)
+    if m:
+        try:
+            return unquote(m.group(1).strip().strip('"'))
+        except Exception:
+            pass
+    m = re.search(r'filename\s*=\s*"([^"]+)"', cd) or re.search(r"filename\s*=\s*([^;]+)", cd)
+    return m.group(1).strip().strip('"') if m else ""
+
+
+def _sniff(b: bytes) -> str | None:
+    if not b:
+        return None
+    if b[:4] == b"Rar!":
+        return ".rar"
+    if b[:2] == b"PK":
+        return ".zip"
+    if b[:3] == b"7z\xbc":
+        return ".7z"
+    if b[:2] == b"\x1f\x8b":
+        return None
+    return None
+
+
+def _cd(name: str) -> str:
+    """RFC5987：非 ASCII 文件名走 filename*，HTTP 头只能是 latin-1。"""
+    try:
+        name.encode("latin-1")
+        return f'attachment; filename="{name}"'
+    except UnicodeEncodeError:
+        ext = "." + name.rsplit(".", 1)[-1] if "." in name else ""
+        return (f'attachment; filename="projection{ext}"; '
+                f"filename*=UTF-8''{quote(name, safe='')}")

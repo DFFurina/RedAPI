@@ -45,6 +45,10 @@ class BaseAdapter:
         """返回可直接 GET 的真实下载地址。"""
         raise NotImplementedError
 
+    async def download_candidates(self, item_id: str) -> list[str]:
+        """候选下载地址，按优先级。默认只有一个，镜像源会覆盖成多个。"""
+        return [await self.resolve_download(item_id)]
+
     async def resolve_preview(self, item_id: str, index: int = 0) -> str:
         raise NotImplementedError
 
