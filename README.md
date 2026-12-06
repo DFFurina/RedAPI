@@ -25,7 +25,9 @@
 当初是为了给 [RTLauncher](https://github.com/cqw-acq/RTLauncher_new) 接投影——每加一个站就得改一次启动器，这么写下去要疯。现在启动器只跟这一层说话。
 
 ```bash
-pip install -e . && redapi
+git clone https://github.com/DFFurina/RedAPI.git && cd RedAPI
+pip install -e .
+redapi              # 默认 127.0.0.1:8787
 curl -s 'http://127.0.0.1:8787/v1/items?q=活塞门&limit=1'
 ```
 
