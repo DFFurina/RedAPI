@@ -9,7 +9,7 @@
   <a href="https://github.com/DFFurina/RedAPI/blob/main/LICENSE"><img src="https://img.shields.io/github/license/DFFurina/RedAPI?style=flat-square" alt="license"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/rust-reqwest%200.11-dea584?style=flat-square&logo=rust&logoColor=white" alt="rust">
-  <img src="https://img.shields.io/badge/条目-18609-3fb950?style=flat-square" alt="items">
+  <img src="https://img.shields.io/badge/条目-18k%2B-3fb950?style=flat-square" alt="items">
   <a href="https://github.com/DFFurina/RedAPI-Library"><img src="https://img.shields.io/badge/投影库-10049%20files-e8543f?style=flat-square" alt="library"></a>
 </p>
 

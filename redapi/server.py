@@ -19,13 +19,13 @@ from fastapi.staticfiles import StaticFiles
 
 from . import gh, registry, security
 from .adapters.konata import KonataAdapter
-from .adapters.library import LibraryAdapter, local_path
+from .adapters.library import LibraryAdapter
 from .adapters.mcimg import McimgAdapter
 from .adapters.mcschematic import McschematicAdapter
 from .adapters.openstmc import OpenStmcAdapter
 from .adapters.redenmc import RedenMcAdapter
 from .adapters.redstonearchive import RedstoneArchiveAdapter
-from .http import close_client, get_client
+from .http import close_client
 from .index_page import render as render_index
 
 VERSION = "1.0.0"

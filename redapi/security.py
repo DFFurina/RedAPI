@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import httpx
 
 from . import gh
+from .http import UA
 
 # 上游站点 + 镜像，出站只认这些
 _ALLOWED_HOSTS = {
@@ -30,6 +31,7 @@ _ALLOWED_HOSTS = {
     "static.redenmc.com",
     "openstmc.com",
     "www.openstmc.com",
+    "cdn.openstmc.com",
     "www.konata.cn",
     "konata.cn",
     "r.jina.ai",
@@ -139,15 +141,37 @@ class RateLimiter:
 limiter = RateLimiter()
 
 
-async def bounded_get(url: str, *, limit: int, timeout: float = 60.0) -> httpx.Response:
-    """代取一个上游文件，超限就断开。"""
+async def bounded_get(url: str, *, limit: int, timeout: float = 60.0,
+                      max_hops: int = 1) -> httpx.Response:
+    """代取一个上游文件。重定向自己跟，每一跳都重新过白名单。"""
+    return await _bounded_get(url, limit=limit, timeout=timeout, max_hops=max_hops)
+
+
+async def _bounded_get(url: str, *, limit: int, timeout: float,
+                       max_hops: int) -> httpx.Response:
     check_outbound(url)
+    # 上游 CDN（OpenST 那套）对非浏览器 UA 直接 429，这里统一用浏览器 UA + 同源 Referer
+    u = httpx.URL(url)
+    headers = {
+        "User-Agent": UA,
+        "Accept": "*/*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": f"{u.scheme}://{u.host}/",
+    }
     async with httpx.AsyncClient(
         follow_redirects=False,
         timeout=httpx.Timeout(timeout, connect=15.0),
-        headers={"User-Agent": "RedAPI/1.0"},
+        headers=headers,
     ) as c:
         async with c.stream("GET", url) as r:
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = r.headers.get("location") or ""
+                if not loc or max_hops <= 0:
+                    return httpx.Response(r.status_code)
+                nxt = str(httpx.URL(url).join(loc))
+                await r.aclose()
+                return await _bounded_get(nxt, limit=limit, timeout=timeout,
+                                          max_hops=max_hops - 1)
             if r.status_code not in (200, 206):
                 return httpx.Response(r.status_code, content=await r.aread())
             buf = bytearray()

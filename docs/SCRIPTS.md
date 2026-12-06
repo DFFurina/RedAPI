@@ -24,13 +24,21 @@ python scripts/pan_quark.py --workers 32 --out D:\cache\projection_full.exe
 
 Windows 自带的 `bsdtar`（libarchive 3.3.2）不认 RAR5，会报 `Unrecognized archive format`。用 7-Zip 或 UnRAR。
 
-## build_index.py —— 生成 library/index.json
+## build_index.py —— 生成 index.json
 
 ```bash
-python scripts/build_index.py --root library
+python scripts/build_index.py --root <投影目录> --out <投影目录>/index.json
 ```
 
-扫一遍 `library/`，对每个 `.litematic` 解 gzip 读 NBT 头，抠出 `Metadata` 里的：
+投影库现在单独放在 [DFFurina/RedAPI-Library](https://github.com/DFFurina/RedAPI-Library)，
+主仓库里没有这些文件。要重新生成索引，先 clone 那个仓库，再指过去：
+
+```bash
+git clone https://github.com/DFFurina/RedAPI-Library.git D:\RedAPI-Library
+python scripts/build_index.py --root D:\RedAPI-Library
+```
+
+扫一遍目录，对每个 `.litematic` 解 gzip 读 NBT 头，抠出 `Metadata` 里的：
 
 - `EnclosingSize` → `dim.x/y/z`
 - `TotalBlocks` → `block_count`

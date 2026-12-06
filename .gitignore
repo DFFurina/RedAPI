@@ -20,6 +20,9 @@ _probe/
 *.state.json
 pan/
 
+# 投影库单独一个仓库（DFFurina/RedAPI-Library）。本地 clone 放在这里也不入库。
+library/
+
 # 编辑器
 .vscode/
 .idea/

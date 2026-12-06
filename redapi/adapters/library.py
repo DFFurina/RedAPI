@@ -176,19 +176,3 @@ class LibraryAdapter(BaseAdapter):
             return "/library/" + rel, "file"
         first = gh.urls(REPO, REF, rel)[0]
         return first, "file"
-
-
-def local_path(item_id: str) -> Path | None:
-    """给 /download 用：本地模式直接给磁盘路径。"""
-    root = _local_root()
-    if not root:
-        return None
-    try:
-        data = json.loads((root / "index.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    for r in data.get("items", []):
-        if (r.get("id") or r.get("path")) == item_id:
-            p = root / (r.get("path") or "")
-            return p if p.exists() else None
-    return None

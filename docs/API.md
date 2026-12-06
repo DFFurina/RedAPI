@@ -13,11 +13,22 @@
 | redstonearchive | UUIDv4 | `redstonearchive:e597013b-673f-44ea-9cad-d3095b2fea7d` |
 | redenmc | key 字符串 | `redenmc:yisibite-world-eater-v4` |
 | openstmc | sub_id | `openstmc:sub-1782403150143` |
-| library | 文件名去扩展 | `library:MC原版传统山` |
+| library | 文件名去扩展 | `library:MC原版总统山` |
 
 `library` 的 id 如果撞名（同文件名不同目录），后面的加 `~2`、`~3`，规则在 `scripts/build_index.py` 里。
 
 `/v1/items/{uid}` 也接受裸 id，不带前缀时会挨个源试一遍，慢，能带就带。
+
+### library 两种模式
+
+投影库单独放在 `DFFurina/RedAPI-Library`，主仓库里没有这些文件。适配器有两种跑法：
+
+- **本地**：设 `REDAPI_LIBRARY` 指向 clone 下来的目录，`index.json` 和投影文件都读盘；
+- **远端**：没设就按镜像顺序去取 `index.json`，缓存到 `~/.cache/redapi/library-index.json`（TTL 一天），
+  下载时再逐个镜像试具体文件。镜像清单和冷却逻辑在 `redapi/gh.py`，实测记录见 [MIRRORS.md](MIRRORS.md)。
+
+远端模式下 `/v1/items/library:X/download` 会依次试 `raw` → `jsdelivr` → `gh-proxy` → `ghfast`，
+前面挂了自动换下一个，全挂才报 502。`/v1/health` 里的 `library` 字段会告诉你当前是哪种模式。
 
 ## 各源实录
 
@@ -144,11 +155,22 @@ SPA，没有列表接口。归档页 `/archive` 是 SSR 的，全部数据塞在
 
 `/v1/items/{uid}/download` 不在本地缓存，每次回源，把上游的 `Content-Type` 和 body 原样透传，只补一个 `Content-Disposition` 和 `X-RedAPI-Source`。
 
+下载链路会先问适配器要**候选地址列表**（`download_candidates`），逐个试：`library` 远端模式会给出全部镜像，
+前一个失败就换下一个；其它源只有一个。
+
+代取有体积上限（默认 128 MB），超了直接断开——上游突然返回一个大文件不会把内存吃光。
+
 `Content-Disposition` 里的文件名优先用上游给的，上游给的不带扩展名就按内容头补（`Rar!` → `.rar`，`PK` → `.zip`，gzip 的按适配器声明的格式走）。非 ASCII 文件名走 RFC5987 的 `filename*`，`filename="..."` 那个位置只放 ASCII 兜底。
 
-`library` 源是例外，直接 `FileResponse` 读盘，走 `/library/*` 静态路由也一样。
+上游 4xx/5xx 时会变成 `502`，body 里带每个候选的失败原因，方便排查。
 
-上游 4xx/5xx 时会变成 `502`，body 里带状态码，方便排查。
+## 安全边界
+
+- 出站只允许 `security._ALLOWED_HOSTS` 里的域名（上游站点 + 镜像 + 夸克），且解析结果不能落在内网网段；
+- `file://` 只在 `library` 本地模式下由适配器自己产生，且要过 `safe_path` 的前缀校验；
+- `/library/*` 静态路由只在设了 `REDAPI_LIBRARY` 且目录存在时挂载；
+- 限流按客户端 IP，默认 240 次/分钟；
+- 设了 `REDAPI_TOKEN` 后所有 `/v1/*` 要 Bearer。
 
 ## /source
 
