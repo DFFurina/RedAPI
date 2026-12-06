@@ -1,0 +1,5 @@
+# 投影文件是二进制，别让 git 尝试做文本 diff
+library/**/*.litematic binary
+library/**/*.nbt binary
+library/**/*.schem binary
+library/index.json linguist-generated=true

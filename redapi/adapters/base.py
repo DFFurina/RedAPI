@@ -1,0 +1,49 @@
+"""适配器基类。子类只需实现能力里声明的方法。"""
+from __future__ import annotations
+
+from typing import Any
+
+from ..models import Category, Item, Page, SourceInfo
+
+
+class BaseAdapter:
+    id: str = ""
+    name: str = ""
+    base_url: str = ""
+    capabilities: list[str] = []
+    note: str | None = None
+
+    def info(self) -> SourceInfo:
+        return SourceInfo(
+            id=self.id,
+            name=self.name,
+            base_url=self.base_url,
+            capabilities=self.capabilities,
+            note=self.note,
+        )
+
+    async def list_items(
+        self,
+        page: int = 1,
+        limit: int = 24,
+        *,
+        category: str | None = None,
+        q: str | None = None,
+        sort: str | None = None,
+        fmt: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> Page:
+        raise NotImplementedError
+
+    async def get_item(self, item_id: str) -> Item:
+        raise NotImplementedError
+
+    async def categories(self) -> list[Category]:
+        raise NotImplementedError
+
+    async def resolve_download(self, item_id: str) -> str:
+        """返回可直接 GET 的真实下载地址。"""
+        raise NotImplementedError
+
+    async def resolve_preview(self, item_id: str, index: int = 0) -> str:
+        raise NotImplementedError

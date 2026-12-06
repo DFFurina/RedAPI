@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "redapi"
+version = "1.0.0"
+description = "红石与投影社区大一统接口，聚合 MCS 蓝图站 / MCIMG / 红石档案馆 / RedenMC / OpenST / Konata Wiki，并内置本地投影库"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "DFFurina" }]
+keywords = ["minecraft", "litematica", "schematic", "redstone", "api"]
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "httpx>=0.27",
+    "pydantic>=2.6",
+]
+
+[project.optional-dependencies]
+pan = ["curl_cffi>=0.7"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+redapi = "redapi.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["redapi*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+    "network: 需要真实访问上游站点的用例（-k 'not network' 可跳过）",
+]
+filterwarnings = [
+    "error::DeprecationWarning:redapi.*",
+]
