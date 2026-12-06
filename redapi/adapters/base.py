@@ -58,3 +58,13 @@ class BaseAdapter:
         默认就走下载链路；redenmc 这种落到网盘的会覆盖。
         """
         return await self.resolve_download(item_id), "file"
+
+    async def resolve_direct(self, item_id: str) -> tuple[str, str]:
+        """(直链, 模式)。能拿到可直接 GET 的地址就给，拿不到抛 KeyError 说明原因。
+
+        默认和 resolve_download 一样；走了网盘的会覆盖。
+        """
+        url, kind = await self.resolve_source(item_id)
+        if kind != "file":
+            raise KeyError(f"这条只有网盘分享页，没有直链: {url}")
+        return url, "direct"

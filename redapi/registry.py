@@ -138,5 +138,15 @@ async def resolve_source(uid: str) -> tuple[str, str, BaseAdapter]:
     return url, kind, a
 
 
+async def resolve_direct(uid: str) -> tuple[str, str, BaseAdapter]:
+    """(直链, 模式, 适配器)。拿不到直链的适配器会抛 KeyError 说明原因。"""
+    if ":" not in uid:
+        raise KeyError("direct 需要带 source 前缀的 uid")
+    src, iid = uid.split(":", 1)
+    a = get(src)
+    url, mode = await a.resolve_direct(iid)
+    return url, mode, a
+
+
 def stats() -> dict[str, Any]:
     return {"sources": len(_reg), "ids": list(_reg.keys())}

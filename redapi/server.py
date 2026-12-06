@@ -14,10 +14,10 @@ from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import gh, registry, security
+from . import gh, quark, registry, security
 from .adapters.konata import KonataAdapter
 from .adapters.library import LibraryAdapter
 from .adapters.mcimg import McimgAdapter
@@ -225,6 +225,25 @@ async def v1_preview(uid: str, index: int = Query(0, ge=0, le=16)) -> Response:
     return Response(content=r.content, media_type=_ctype(r.headers.get("content-type"), "image/webp"),
                     headers={"Cache-Control": "public, max-age=86400",
                              "X-RedAPI-Source": adapter.id})
+
+
+@app.get("/v1/items/{uid:path}/direct")
+async def v1_direct(uid: str, redirect: bool = False) -> Response:
+    """直链解析。夸克那种落网盘的，有 cookie 才解得开。"""
+    try:
+        url, mode, adapter = await registry.resolve_direct(uid)
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    except quark.QuarkError as e:
+        return JSONResponse(
+            {"uid": uid, "source": uid.split(":", 1)[0], "kind": "unavailable",
+             "reason": str(e)},
+            status_code=409,
+        )
+    if redirect:
+        return RedirectResponse(url, status_code=302)
+    return JSONResponse({"uid": uid, "source": adapter.id, "kind": "direct",
+                         "mode": mode, "url": url})
 
 
 @app.get("/v1/items/{uid:path}/source")

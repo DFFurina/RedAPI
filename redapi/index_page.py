@@ -25,6 +25,7 @@ ENDPOINTS = [
     ("GET", "/v1/items/{uid}/download", "代理下载。镜像源会自动换下一个"),
     ("GET", "/v1/items/{uid}/preview", "代理预览图，?index=N 取第 N 张"),
     ("GET", "/v1/items/{uid}/source", "内容在哪。kind=file 直接取，kind=pan 要人点"),
+    ("GET", "/v1/items/{uid}/direct", "直链解析。夸克那种要账号，?redirect=1 直接 302"),
     ("GET", "/v1/categories", "分类，可带 ?source="),
     ("GET", "/v1/wiki/articles", "百科条目，支持 q / category"),
     ("GET", "/v1/wiki/articles/{id}", "条目正文，Markdown 放在 extra.content"),

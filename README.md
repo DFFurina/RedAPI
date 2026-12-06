@@ -68,7 +68,7 @@ curl 'http://127.0.0.1:8787/v1/items?q=活塞门&limit=1'
 
 ## 接口
 
-`/v1/items` 列表和搜索，`/v1/items/{uid}` 详情，后面接 `/download` `/preview` `/source` 分别是拿文件、拿预览图、问这东西原始在哪。另外还有 `/v1/categories`、`/v1/wiki/articles`、`/v1/wiki/categories`、`/v1/sources`、`/v1/health`。
+`/v1/items` 列表和搜索，`/v1/items/{uid}` 详情，后面接 `/download` `/preview` `/source` `/direct` 分别是拿文件、拿预览图、问这东西原始在哪、硬要一个直链。另外还有 `/v1/categories`、`/v1/wiki/articles`、`/v1/wiki/categories`、`/v1/sources`、`/v1/health`。
 
 `uid` 写成 `来源:id`，比如 `mcschematic:01a24793-…`。裸 id 也认，会挨个源试一遍，慢。
 
@@ -121,7 +121,7 @@ c.download_with_progress(&it.uid(), "dl/a.litematic", |p| {
 
 ## 没弄好的
 
-RedenMC 的成品它自己扔夸克网盘，接口 302 过去，匿名拿不到（`401 require login`）。我能做的只有让 `/source` 返回 `kind=pan` 加分享链接，让人自己开浏览器。设 `REDAPI_QUARK_COOKIE` 能解开，但那得有账号。
+RedenMC 的成品它自己扔夸克网盘，接口 302 过去，匿名拿不到。我原以为找对参数就行，试了两小时发现不是——夸克游客只放图片，同一个分享里 jpg 能给直链，litematic 就 `require login`，跟文件大小无关。所以 `/download` 会 502，`/source` 给 `kind=pan` 加分享链接，`/direct` 给 409 并写明原因。设 `REDAPI_QUARK_COOKIE` 之后走转存能真出直链，细节和证据在 [docs/API.md](docs/API.md)。
 
 跨源归并按 `created_at` 倒序，各站时间格式不统一，有的带时区有的不带，只是让结果别太难看。
 

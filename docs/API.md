@@ -163,6 +163,60 @@ POST /1/clouddrive/file/download  ->  401 require login [pc web guest only allow
 
 `kind=file` 时 url 能直接 open，`kind=pan` 是网盘分享页，得人在浏览器里点。Tauri 里就是 `tauri_plugin_opener` 弹一下。
 
+## /direct（夸克直链解析）
+
+`/v1/items/{uid}/direct` 直接给能 `GET` 的地址，加 `?redirect=1` 就 302 过去。
+
+```
+GET /v1/items/redenmc:loopbreakerl1-5/direct
+```
+
+```json
+{"uid": "...", "source": "redenmc", "kind": "direct", "mode": "save+download", "url": "https://dl-c-..."}
+```
+
+拿不到的返回 409，`reason` 里写清楚为什么：
+
+```json
+{"kind": "unavailable", "reason": "夸克游客拿不到非图片文件的直链..."}
+```
+
+### 为什么一定要账号
+
+这事我测了半天，结论是**匿名的路是关死的**，不是参数没找对。摆证据：
+
+把 `pwd_id` 和 `stoken` 同时塞进 query 和 body，确实能过夸克的参数校验，然后撞下一关：
+
+```
+401 require login [pc web guest only allows single image]
+```
+
+pc / drive / drive-m 三个入口，PC 和移动 UA，全都一样。连那个 388MB 的根目录单文件也是这个报错——所以之前用它跑通的那个第三方解析服务，不是免登录，是**它自己带账号**，早先返回里就写着 `cacheHit: true`。
+
+再拿一个公共解析服务对同一个分享逐文件试，结果很干脆：
+
+```
+file  蒙古上单（原高清）.jpg   79136 字节  -> 302  拿到了直链
+file  xxx.litematic              16714 字节  -> 500  未登录或 Cookie 已失效
+```
+
+**跟体积无关，是类型。** 图片和视频有 H5 预览文件地址可以白嫖，litematic 没有预览，只能走账号。所以网上说的"夸克 10MiB 以下免登录"说的是"小于 10MiB 且可预览"。
+
+### 有账号怎么解
+
+设 `REDAPI_QUARK_COOKIE`，走转存再取直链：
+
+```
+sharepage/token -> sharepage/detail 递归找文件 -> sharepage/save 转存
+  -> 轮询 /task 到 status=2 -> file/sort 找回新 fid -> file/download -> download_url
+```
+
+转存落在自己盘的一个叫 `redapi` 的文件夹里（`REDAPI_QUARK_SAVE_DIR` 可改），不清会一直堆着。`quark.clean()` 是清空用的，还没挂路由。
+
+直链带 `auth_key`，大概 6 小时过期，所以结果缓存 5 小时。
+
+没设 cookie 时也会试一下公共解析服务，但按上面那组数据，对投影基本不会成功，留着只是万一哪天放开了。
+
 ## 跨源归并
 
 `/v1/items` 不带 `source` 时并发打所有声明了 `list` 的适配器，每个源给 `limit` 条，合起来按 `created_at` 倒序取前 `limit` 条，`total` 是各源相加。
