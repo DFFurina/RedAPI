@@ -1,18 +1,24 @@
-"""夸克分享转直链。
+"""夸克网盘专用接口的底层实现。
 
-先说清楚为什么必须带账号。夸克的游客通道还在，`file/download` 把 `pwd_id` 和
-`stoken` 同时放进 query 和 body 就能过参数校验，但下一关是：
+先说清楚为什么非图片文件一定要账号。夸克游客通道还在，`file/download` 把
+`pwd_id` 和 `stoken` 同时放进 query 和 body 就能过参数校验，然后撞下一关：
 
     401 require login [pc web guest only allows single image]
 
-游客只放图片。litematic 不是图，pc / drive / drive-m 三个入口、PC 和移动 UA
-全试过，一样的报错。所以匿名直链这条路没有。
+pc / drive / drive-m 三个入口、PC 和移动 UA 都试过，一样的报错，连分享根目录
+里的单个 .exe 也是这个错。拿公共解析服务逐文件试同一个分享更直观：
 
-带 cookie 才走得通，流程是转存到自己盘再取直链：
+    jpg        79136 字节  -> 302   拿到直链
+    litematic  16714 字节  -> 500   未登录或 Cookie 已失效
 
-    stoken -> detail 递归找文件 -> save 转存 -> 轮询 task -> file/download -> download_url
+跟体积无关，是类型。图片和视频有 H5 预览文件地址可以白嫖，投影没有预览。
 
-直链带 auth_key，大约 6 小时过期，所以结果缓存一会儿，过期了重取。
+所以正常路径是带 cookie 转存再取直链：
+
+    token -> detail 递归找文件 -> save 转存 -> 轮询 task
+      -> file/sort 找回新 fid -> file/download -> download_url
+
+直链带 auth_key，约 6 小时过期，这里缓存 5 小时。
 """
 from __future__ import annotations
 
@@ -30,23 +36,22 @@ Q = {"pr": "ucpro", "fr": "pc", "uc_param_str": ""}
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 SAVE_DIR = os.environ.get("REDAPI_QUARK_SAVE_DIR", "redapi")
-LINK_TTL = 5 * 3600      # 直链缓存 5 小时，比 auth_key 的 6 小时保守
-DIR_TTL = 600            # 目标目录 fid 缓存 10 分钟
-
-_re_share = re.compile(r"pan\.quark\.cn/s/([0-9a-zA-Z]+)")
+LINK_TTL = 5 * 3600
+DIR_TTL = 600
 
 PARSERS = [
     "https://lz.qaiu.top/json/parser",
     "https://lz0.qaiu.top/json/parser",
 ]
 
-
-class QuarkError(RuntimeError):
-    pass
-
+_re_share = re.compile(r"pan\.quark\.cn/s/([0-9a-zA-Z]+)")
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _dir_fid: tuple[float, str] | None = None
+
+
+class QuarkError(RuntimeError):
+    pass
 
 
 def cookie() -> str:
@@ -64,6 +69,13 @@ def pwd_id(share_url: str) -> str:
     return m.group(1)
 
 
+def looks_like_share(url: str) -> bool:
+    try:
+        return "quark.cn" in (urlparse(url).hostname or "") and "/s/" in url
+    except ValueError:
+        return False
+
+
 def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         headers={
@@ -78,16 +90,6 @@ def _client() -> httpx.AsyncClient:
     )
 
 
-def _need_cookie() -> str:
-    c = cookie()
-    if not c:
-        raise QuarkError(
-            "没有夸克登录态。夸克游客只放图片，litematic 这类文件必须带账号，"
-            "设 REDAPI_QUARK_COOKIE 后再试"
-        )
-    return c
-
-
 async def _json(r: httpx.Response, what: str) -> dict[str, Any]:
     if r.status_code != 200:
         raise QuarkError(f"{what}: HTTP {r.status_code} {r.text[:160]}")
@@ -97,15 +99,24 @@ async def _json(r: httpx.Response, what: str) -> dict[str, Any]:
     return j
 
 
-async def stoken(c: httpx.AsyncClient, pwd: str) -> str:
+async def share_token(c: httpx.AsyncClient, pwd: str, passcode: str = "") -> str:
     r = await c.post(f"{BASE}/share/sharepage/token", params=Q,
-                     json={"pwd_id": pwd, "passcode": "",
+                     json={"pwd_id": pwd, "passcode": passcode,
                            "support_visit_limit_private_share": True})
     j = await _json(r, "sharepage/token")
     st = (j.get("data") or {}).get("stoken")
     if not st:
-        raise QuarkError("分享失效或需要提取码")
+        raise QuarkError("分享失效或提取码不对")
     return st
+
+
+async def list_share(share_url: str, *, passcode: str = "",
+                     pdir: str = "0") -> list[dict[str, Any]]:
+    """列分享目录。不需要账号。"""
+    pwd = pwd_id(share_url)
+    async with _client() as c:
+        st = await share_token(c, pwd, passcode)
+        return await _list(c, pwd, st, pdir)
 
 
 async def _list(c: httpx.AsyncClient, pwd: str, st: str, pdir: str) -> list[dict]:
@@ -118,8 +129,8 @@ async def _list(c: httpx.AsyncClient, pwd: str, st: str, pdir: str) -> list[dict
 
 async def find_file(c: httpx.AsyncClient, pwd: str, st: str,
                     want: str | None = None, ext: str | None = None,
-                    depth: int = 3) -> dict:
-    """递归找文件。给 want 按名字匹配，给 ext 优先挑这个后缀，都没有就取第一个。"""
+                    fid: str | None = None, depth: int = 3) -> dict:
+    """递归找文件。fid 精确命中，want 按名字，ext 优先后缀，都没有取第一个。"""
     queue = ["0"]
     seen = 0
     fallback: dict | None = None
@@ -131,6 +142,10 @@ async def find_file(c: httpx.AsyncClient, pwd: str, st: str,
                 if depth > 0:
                     queue.append(it["fid"])
                 continue
+            if fid:
+                if it.get("fid") == fid:
+                    return it
+                continue
             name = it.get("file_name") or ""
             if want and want not in name:
                 continue
@@ -140,6 +155,8 @@ async def find_file(c: httpx.AsyncClient, pwd: str, st: str,
                 fallback = fallback or it
                 continue
             return it
+    if fid:
+        raise QuarkError(f"分享里没有这个 fid: {fid}")
     if fallback:
         return fallback
     raise QuarkError("分享里没找到可下载的文件")
@@ -160,7 +177,7 @@ async def _ensure_dir(c: httpx.AsyncClient) -> str:
             return it["fid"]
     r = await c.post(f"{BASE}/file", params=Q,
                      json={"pdir_fid": "0", "file_name": SAVE_DIR, "dir_init_lock": False})
-    j = await _json(r, "file(create dir)")
+    j = await _json(r, "file(建目录)")
     fid = (j.get("data") or {}).get("fid")
     if not fid:
         raise QuarkError("建目录失败")
@@ -205,7 +222,6 @@ async def _save(c: httpx.AsyncClient, pwd: str, st: str, item: dict) -> None:
 
 
 async def _own_fid(c: httpx.AsyncClient, file_name: str) -> str:
-    """转存完在自己盘里按名字找回来。"""
     target = await _ensure_dir(c)
     r = await c.get(f"{BASE}/file/sort",
                     params={**Q, "pdir_fid": target, "_page": 1, "_size": 200,
@@ -226,33 +242,38 @@ async def _download_url(c: httpx.AsyncClient, fid: str) -> dict[str, Any]:
     return arr[0]
 
 
-async def resolve(share_url: str, *, want: str | None = None,
-                  ext: str | None = None) -> dict[str, Any]:
-    """分享页 -> 直链。
-
-    有 cookie 走转存，没有就试公共解析服务。公共服务的限制见 _via_parser 的注释。
-    """
+async def resolve(share_url: str, *, passcode: str = "", want: str | None = None,
+                  ext: str | None = None, fid: str | None = None) -> dict[str, Any]:
+    """分享页 -> 直链。有 cookie 走转存，没有就试公共解析。"""
     if not cookie():
+        if fid or want or ext:
+            raise QuarkError(
+                "没配账号时只能按整个分享去问公共解析，指定 fid / 文件名 / 后缀都需要 cookie"
+                "（REDAPI_QUARK_COOKIE）。公共解析另有一层限制：夸克游客只放图片和视频，"
+                "投影这类文件即使体积很小也拿不到"
+            )
         return await _via_parser(share_url)
+
     pwd = pwd_id(share_url)
-    key = f"{pwd}:{want or ''}{ext or ''}"
+    key = f"{pwd}:{passcode}:{want or ''}{ext or ''}{fid or ''}"
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < LINK_TTL:
         return {**hit[1], "cached": True}
 
     async with _client() as c:
-        st = await stoken(c, pwd)
-        item = await find_file(c, pwd, st, want, ext)
+        st = await share_token(c, pwd, passcode)
+        item = await find_file(c, pwd, st, want, ext, fid)
         await _save(c, pwd, st, item)
-        fid = await _own_fid(c, item["file_name"])
-        meta = await _download_url(c, fid)
+        own = await _own_fid(c, item["file_name"])
+        meta = await _download_url(c, own)
 
     out = {
         "url": meta.get("download_url"),
         "file_name": meta.get("file_name") or item.get("file_name"),
         "size": meta.get("size") or item.get("size"),
         "pwd_id": pwd,
-        "fid": fid,
+        "fid": own,
+        "share_fid": item.get("fid"),
         "expire_at": int(time.time()) + LINK_TTL,
         "cached": False,
         "mode": "save+download",
@@ -266,14 +287,8 @@ async def resolve(share_url: str, *, want: str | None = None,
 async def _via_parser(share_url: str) -> dict[str, Any]:
     """没有 cookie 时的兜底：试公共解析服务。
 
-    但要先说清楚它为什么多半没用。实测同一个分享、同一时刻：
-
-        file  蒙古上单（原高清）.jpg   79136 字节  -> 302  拿到了直链
-        file  xxx.litematic              16714 字节  -> 500  未登录或 Cookie 已失效
-
-    不是大小的问题——jpg 79KB 能过、litematic 16KB 过不去，差在类型。图片和视频
-    有 H5 预览文件地址可以白嫖，litematic 没有预览，只能走账号。所以这里对投影
-    基本不会成功，留着只是万一哪天放开了。
+    对投影基本不会成功。实测同一个分享、同一时刻 jpg 79KB 给直链、
+    litematic 16KB 报未登录——差别在类型不在体积。留着只是万一哪天放开了。
     """
     pwd = pwd_id(share_url)
     key = f"{pwd}:parser"
@@ -314,7 +329,8 @@ async def _via_parser(share_url: str) -> dict[str, Any]:
 
 async def clean() -> int:
     """清掉转存目录里的东西。"""
-    _need_cookie()
+    if not cookie():
+        raise QuarkError("没有夸克登录态，没什么可清的")
     async with _client() as c:
         target = await _ensure_dir(c)
         r = await c.get(f"{BASE}/file/sort",
@@ -331,8 +347,12 @@ async def clean() -> int:
     return len(fids)
 
 
-def looks_like_share(url: str) -> bool:
-    try:
-        return "quark.cn" in (urlparse(url).hostname or "") and "/s/" in url
-    except ValueError:
-        return False
+def status() -> dict[str, Any]:
+    return {
+        "enabled": available(),
+        "save_dir": SAVE_DIR,
+        "cache_entries": len(_cache),
+        "link_ttl": LINK_TTL,
+        "parsers": [p.split("/")[2] for p in PARSERS],
+        "note": "没配 cookie 时只对图片/视频可能拿到直链，投影类文件必须带账号",
+    }

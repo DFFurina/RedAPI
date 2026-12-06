@@ -5,7 +5,6 @@ import os
 import re
 from typing import Any
 
-from .. import quark
 from ..http import fetch, fetch_json
 from ..models import Category, Dim, Item, Page, Stats
 from .base import BaseAdapter
@@ -175,16 +174,6 @@ class RedenMcAdapter(BaseAdapter):
             loc = r.headers.get("location") or ""
             return loc, ("pan" if "pan.quark.cn" in loc else "file")
         return f"{API}/yisibite/{item_id}?xSize={xs}&zSize={zs}", "file"
-
-    async def resolve_direct(self, item_id: str) -> tuple[str, str]:
-        """把夸克分享换成直链。没 cookie 时公共解析大概率解不开投影，见 quark._via_parser。"""
-        url, kind = await self.resolve_source(item_id)
-        if kind == "file":
-            return url, "direct"
-        if not quark.looks_like_share(url):
-            raise KeyError(f"不认识的网盘分享: {url}")
-        got = await quark.resolve(url, ext=".litematic")
-        return got["url"], got["mode"]
 
     async def resolve_preview(self, item_id: str, index: int = 0) -> str:
         it = await self.get_item(item_id)

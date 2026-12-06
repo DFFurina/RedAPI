@@ -52,6 +52,14 @@ MAX_PREVIEW = int(os.environ.get("REDAPI_MAX_PREVIEW", 16 << 20))
 MAX_JSON = int(os.environ.get("REDAPI_MAX_JSON", 32 << 20))
 TOKEN = os.environ.get("REDAPI_TOKEN", "").strip()
 
+# 整个域下的子域都放行。夸克的直链在 dl-c-*.drive.quark.cn 这种地方，
+# 一个个列不现实，这几个域本身可控。
+_ALLOWED_SUFFIXES = (
+    ".drive.quark.cn",
+    ".quark.cn",
+    ".openstmc.com",
+)
+
 RATE_PER_MIN = int(os.environ.get("REDAPI_RATE_PER_MIN", 240))
 RATE_BURST = int(os.environ.get("REDAPI_RATE_BURST", 60))
 
@@ -71,6 +79,12 @@ def allowed_hosts() -> set[str]:
     return _ALLOWED_HOSTS | {h.strip().lower() for h in extra.split(",") if h.strip()}
 
 
+def _host_ok(host: str) -> bool:
+    if host in allowed_hosts():
+        return True
+    return any(host.endswith(s) for s in _ALLOWED_SUFFIXES)
+
+
 def check_outbound(url: str, *, allow_scheme: tuple[str, ...] = ("http", "https")) -> str:
     """校验一个要代取的地址。返回 host，不合规直接抛 Blocked。"""
     p = urlparse(url)
@@ -79,7 +93,7 @@ def check_outbound(url: str, *, allow_scheme: tuple[str, ...] = ("http", "https"
     host = (p.hostname or "").lower()
     if not host:
         raise Blocked("没有 host")
-    if host not in allowed_hosts():
+    if not _host_ok(host):
         raise Blocked(f"host 不在白名单: {host}")
     # 白名单里的域名也可能被 DNS 指到内网，再挡一层
     for ip in _resolve(host):
@@ -174,6 +188,10 @@ async def _bounded_get(url: str, *, limit: int, timeout: float,
                                           max_hops=max_hops - 1)
             if r.status_code not in (200, 206):
                 return httpx.Response(r.status_code, content=await r.aread())
+            # 先看声明长度，超了立刻断，别真去下几百兆才发现
+            cl = r.headers.get("content-length")
+            if cl and cl.isdigit() and int(cl) > limit:
+                raise Blocked(f"文件 {int(cl)} 字节，超过 {limit} 字节上限")
             buf = bytearray()
             async for chunk in r.aiter_bytes(1 << 16):
                 buf.extend(chunk)
