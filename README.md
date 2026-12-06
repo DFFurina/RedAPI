@@ -1,8 +1,7 @@
 <div align="center">
   <img src="assets/logo.png" width="160" />
   <h1>RedAPI</h1>
-  <p><b>把六个投影/生电站点收成一套接口。</b><br/>
-  一个 <code>/v1/items</code> 查全网投影，外加 10049 个文件的自建库。</p>
+  <p>投影站的聚合接口。七个来源，一套字段。</p>
   <a href="https://github.com/DFFurina/RedAPI/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/DFFurina/RedAPI/ci.yml?branch=main&style=flat-square&label=ci&logo=github"></a>
   <a href="https://github.com/DFFurina/RedAPI/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/DFFurina/RedAPI?style=flat-square&logo=github&label=stars"></a>
   <a href="https://github.com/DFFurina/RedAPI/forks"><img alt="forks" src="https://img.shields.io/github/forks/DFFurina/RedAPI?style=flat-square&label=forks"></a>
@@ -18,24 +17,26 @@
   <img alt="rust" src="https://img.shields.io/badge/rust-reqwest%200.11-DEA584?style=flat-square&logo=rust&logoColor=white">
 </div>
 
----
+给 [RTLauncher](https://github.com/cqw-acq/RTLauncher_new) 接投影站的时候，第二个站就不想干了。MCS 把结果放 `items`，MCIMG 放 `rows`，红石档案馆放 `doors`，RedenMC 放 `d`；翻页一个叫 `page` 一个叫 `pageNum`，RedenMC 还得带 `lang`。每接一个站都要在启动器里加一套解析。
 
-找一张活塞门投影要开五个站，翻页参数三种写法，字段名四套，最后两个还让你登录。**RedAPI 把差异关进 `redapi/adapters/`**，上层只认 `/v1/items`。
-
-当初是为了给 [RTLauncher](https://github.com/cqw-acq/RTLauncher_new) 接投影——每加一个站就得改一次启动器，这么写下去要疯。现在启动器只跟这一层说话。
+后来干脆拆出一层服务。站点怎么翻页、怎么拼 URL、下载走哪条链路，全关在 `redapi/adapters/`；启动器只管说"我要活塞门的投影"，拿回来的都是同一套结构。
 
 ```bash
 git clone https://github.com/DFFurina/RedAPI.git && cd RedAPI
 pip install -e .
-redapi              # 默认 127.0.0.1:8787
-curl -s 'http://127.0.0.1:8787/v1/items?q=活塞门&limit=1'
+redapi
+```
+
+然后：
+
+```bash
+curl 'http://127.0.0.1:8787/v1/items?q=活塞门&limit=1'
 ```
 
 ```json
 {
   "items": [{
     "uid": "redstonearchive:e597013b-673f-44ea-9cad-d3095b2fea7d",
-    "source": "redstonearchive",
     "title": "《与门》",
     "category": "机械与装置",
     "tags": ["活塞门"],
@@ -45,83 +46,68 @@ curl -s 'http://127.0.0.1:8787/v1/items?q=活塞门&limit=1'
     "author": "xs_xs",
     "download_url": "https://www.redstonearchive.top/api/doors/e597013b-.../file/close"
   }],
-  "total": 214, "page": 1, "limit": 1, "has_more": true
+  "total": 214
 }
 ```
 
-尺寸和方块数是各站自己从文件头里解析出来的，不是估的。
+尺寸和方块数不是我算的，是各站自己从 litematic 头里解析出来的，MCS 那份还给到材料清单。没这个字段的源就填 `null`。
 
-## 接了什么
+## 现在接了这些
 
-| id | 站点 | 条目 | 能拿到 |
+| id | 站点 | 条目 | 下载 |
 |:---|:---|:---:|:---|
-| `mcschematic` | [MCS 蓝图站](https://www.mcschematic.top/blueprints?acquisition=free) | 4867 | litematic + 材料清单 |
+| `mcschematic` | [MCS 蓝图站](https://www.mcschematic.top/blueprints?acquisition=free) | 4867 | 直链 |
 | `mcimg` | [MCIMG](https://mcimg.com/category/1) | 1694 | 帖子附件 |
-| `redstonearchive` | [红石档案馆](https://www.redstonearchive.top/gallery) | 214 | nbt，开关双状态 |
-| `redenmc` | [RedenMC](https://redenmc.com/zh_cn/litematica) | 1522 | 按尺寸现场生成 |
-| `openstmc` | [OpenST](https://openstmc.com/archive) | 94 | 打包 rar |
-| `konata` | [刻萌百科](https://www.konata.cn/wiki/category/tools/) | 171 | 教程 Markdown |
-| `library` | [投影库](https://github.com/DFFurina/RedAPI-Library) | 10049 | 仓库里的 litematic |
+| `redstonearchive` | [红石档案馆](https://www.redstonearchive.top/gallery) | 214 | nbt，开关两份 |
+| `redenmc` | [RedenMC](https://redenmc.com/zh_cn/litematica) | 1522 | 现场生成，落在网盘 |
+| `openstmc` | [OpenST](https://openstmc.com/archive) | 94 | rar |
+| `konata` | [刻萌百科](https://www.konata.cn/wiki/category/tools/) | 171 | 只有教程，没投影 |
+| `library` | [投影库](https://github.com/DFFurina/RedAPI-Library) | 10049 | 仓库文件 |
 
-免登录、免费、实时抓。没有 key，不用注册。
+全都是免登录扒下来的。跑的时候不需要 key。
 
 ## 接口
 
-| 路径 | 干什么 |
-|:---|:---|
-| `/v1/items` | 列表 / 搜索，不带 `source` 就跨源归并 |
-| `/v1/items/{uid}` | 详情 |
-| `/v1/items/{uid}/download` | 代下，镜像挂了自动换下一个 |
-| `/v1/items/{uid}/preview` | 预览图，`?index=N` |
-| `/v1/items/{uid}/source` | 东西在哪，区分能直下和要去网盘点 |
-| `/v1/categories` | 分类，`?source=` 可选 |
-| `/v1/wiki/articles` | 百科条目，支持 `q` / `category` |
-| `/v1/wiki/articles/{id}` | 正文，Markdown 在 `extra.content` |
-| `/v1/sources` · `/v1/health` | 能力清单 · 存活状态 |
+`/v1/items` 列表和搜索，`/v1/items/{uid}` 详情，后面加 `/download` `/preview` `/source` 拿文件、预览图、原始位置。
+还有 `/v1/categories`、`/v1/wiki/articles`、`/v1/wiki/categories`、`/v1/sources`、`/v1/health`。
 
-`uid` 是 `来源:id`，比如 `mcschematic:01a24793-…`、`library:全部的景观树`。
+`uid` 是 `来源:id`。裸 id 也认，会挨个源试一遍，慢。
 
-列表参数：`source` `q` `category` `sort` `format` `page` `limit`(≤200)。不适用的会被各源忽略——**MCS 例外，它对未知 query 直接 400**。
+列表参数 `source` `q` `category` `sort` `format` `page` `limit`（上限 200）。不认识的参数各源会忽略，MCS 除外，它直接 400。
 
-跑起来访问 <http://127.0.0.1:8787> 是调用手册，`/docs` 是 OpenAPI。
+服务跑起来后 `/` 是调用手册页，`/docs` 是 OpenAPI。
 
-## 配置
+## 做的时候撞上的事
 
-全是环境变量，没有配置文件。
+这些是真花了时间的，写下来省得下次再踩：
 
-| 变量 | 默认 | 用途 |
-|:---|:---|:---|
-| `REDAPI_TOKEN` | 空 | 设了就要求 Bearer，对外暴露必须设 |
-| `REDAPI_LIBRARY` | 空 | 投影库本地路径，设了不联网 |
-| `REDAPI_RATE_PER_MIN` | `240` | 单 IP 每分钟上限 |
-| `REDAPI_MAX_DOWNLOAD` | `128M` | 单次代取体积上限 |
-| `REDAPI_GH_MIRRORS` | 见 [MIRRORS](docs/MIRRORS.md) | 换镜像顺序 |
-| `REDAPI_QUARK_COOKIE` | 空 | 有夸克账号能解开 RedenMC 的直链 |
-| `REDAPI_KONATA_DIRECT` | 空 | 设 `1` 让百科走直连 |
+**夸克那个"10049 文件"不是 10049 个文件。** 分享里只有一个 388MB 的 exe。我把头部 2MB 拉下来搜签名，在偏移 444416 找到 `Rar!`，才知道是 WinRAR 自解压包。
+
+**Windows 自带的 bsdtar 读不了 RAR5**，报 `Unrecognized archive format`。本机没装 7-Zip，最后用的是 PeaZip 目录里捎带的那个 `7z.exe`（26.04，认 RAR5）。
+
+**夸克单连接限到 30KB/s。** 388MB 按这个速度要四个小时，切成 2MB 的块开 32 路并发才到 1.2MB/s。脚本还在 `scripts/pan_quark.py`。
+
+**MCS 的参数校验是白名单的**，`pageSize` 直接 400，得叫 `limit`。我是把 Nuxt 的 bundle 全下下来 grep 出来的参数名。
+
+**OpenST 的 CDN 挑 UA**，`RedAPI/1.0` 给我 429，换浏览器 UA 就正常。为这个排查了半天 502。它还会 302 到 `cdn.openstmc.com`，我自己的 SSRF 白名单又拦了一次。
+
+**jsDelivr 单文件限 20MB。** 库里最大的投影 31MB，所以镜像顺序不能把它排第一。
+
+**那批投影的 `Metadata.Name` 全是上传者的引流文案**，一百多字，还夹着"闲鱼购买请退款"。标题只能退回文件名，原文塞进 `meta_title` 留着。
+
+**第一次建索引卡在 9500。** 自己的 NBT 读取器遇到长度超过 4096 的列表就跳错了位置，后面全在解垃圾数据。加了个 `skip_payload` 只挪指针才跑完。
 
 ## 投影库
 
-10049 个 `.litematic`，13 个分组，417 MB，在另一个仓库：[**RedAPI-Library**](https://github.com/DFFurina/RedAPI-Library)。
+10049 个 litematic，417MB，放另一个仓库：[RedAPI-Library](https://github.com/DFFurina/RedAPI-Library)。
 
-不塞主仓库是因为一 clone 就是 400MB，代码仓库没法用了。现在主仓库 0.3MB，库按需要取：
+一开始是放在主仓库的，clone 一次 400MB，我自己都不想 clone 第二遍。现在主仓库 0.3MB，库单独取。
 
-```bash
-git clone https://github.com/DFFurina/RedAPI-Library.git   # 全都要
-```
-
-只要一个文件的话路径直接拼：
-
-```
-https://raw.githubusercontent.com/DFFurina/RedAPI-Library/main/f房屋,建筑大类/xxx.litematic
-```
-
-本地 clone 了就把 `REDAPI_LIBRARY` 指过去走磁盘，没有就按镜像链取（`raw` → jsDelivr → 反代，坏的进 5 分钟冷却，实测记录在 [docs/MIRRORS.md](docs/MIRRORS.md)）。
-
-`index.json` 里的尺寸和方块数是手写了个 NBT 读取器从文件头抠的。**标题用文件名**——那批文件的 `Metadata.Name` 里塞的全是上传者的引流文案，上百字，没法当标题；原文在 `meta_title` 里留着。
+本机 clone 了就把 `REDAPI_LIBRARY` 指过去走磁盘。没有的话按镜像链取，`raw` → jsDelivr → 反代，坏的镜像冷却五分钟。哪些镜像还活着我实测过，写在 [docs/MIRRORS.md](docs/MIRRORS.md)。
 
 ## Rust
 
-`rust/redapi` 是独立 crate，`reqwest 0.11` + `rustls`，跟 RTLauncher 的 `src-tauri` 版本对齐。
+`rust/redapi` 是独立 crate，`reqwest 0.11` + `rustls`。选 0.11 是因为 RTLauncher 的 `src-tauri` 用的就是这版，不想为了个客户端把整个启动器的 reqwest 升上去。
 
 ```toml
 redapi = { path = "vendor/redapi" }
@@ -140,38 +126,22 @@ c.download_with_progress(&it.uid(), "dl/a.litematic", |p| {
 }).await?;
 ```
 
-有的条目下不了（在网盘上），先问一句：
+## 配置
 
-```rust
-let loc = c.source(&it.uid()).await?;
-if loc.needs_browser() { open_url(&loc.url) } else { c.download_to(&it.uid(), path).await?; }
-```
+全是环境变量。`REDAPI_TOKEN` 对外开必须设，不设就只监听 127.0.0.1。`REDAPI_LIBRARY` 指向本地投影库。`REDAPI_MAX_DOWNLOAD` 是单次代取上限，默认 128M。`REDAPI_RATE_PER_MIN` 默认 240。镜像顺序用 `REDAPI_GH_MIRRORS` 改。剩下的在 [docs/API.md](docs/API.md)。
 
-Tauri command 的写法和错误处理在 [docs/RUST.md](docs/RUST.md)。
+## 还没弄好的
 
-## 坑
+RedenMC 的成品它自己放在夸克网盘里，接口 302 过去，匿名拿不到（`401 require login`）。我能做的只有 `/source` 返回 `kind=pan` 加分享链接，让人自己开浏览器。设了 `REDAPI_QUARK_COOKIE` 能解开，但那得有账号。
 
-> [!WARNING]
-> **RedenMC 的成品在夸克网盘。** 接口 302 过去匿名下不了（`401 require login`，客人只放单张图片）。所以它的 `/download` 会给 502，`/source` 返回 `kind=pan` 加分享链接，交给系统浏览器。有夸克账号就设 `REDAPI_QUARK_COOKIE`。
+跨源归并按 `created_at` 倒序，各站时间格式不统一，有的带时区有的不带。只是为了结果别太难看。
 
-> [!NOTE]
-> **RedenMC 还是生成器不是仓库。** 投影按 `xSize`/`zSize` 现场算，条件只有 `max()` `min()` `mod()` 三种。适配器挑了个合法尺寸放在 `extra.generated_size`，改 `download_url` 的 query 就能换。
+预览图没统一，MCS 是 webp，MCIMG 是 png，直接透传。
 
-- **刻萌百科对本机 IP 直接 RST**，不是 403 是连接重置。默认走 `r.jina.ai` 读 Markdown，免费额度有限，别刷。
-- **OpenST 会 429**，归档页读一次缓存在进程里。它的 CDN 还挑 UA，非浏览器 UA 直接拒——适配器统一用浏览器 UA。
-- **跨源归并按 `created_at` 倒序**，各站时间格式不统一，只看个大概。要准就指定 `source`。
-- 预览图各站格式不同，MCS 是 webp，MCIMG 是 png。
-
-## 安全
-
-默认按"跑在本机给启动器用"配的：只听 `127.0.0.1`，出站域名白名单 + DNS 查内网（SSRF），代取有体积上限，静态路径钉在该目录里，单 IP 限流 240/分钟，响应头带 `nosniff` / `no-referrer` / `X-Frame-Options: DENY`。
-
-**对外开之前先设 `REDAPI_TOKEN` 再套反代**，别直接把 8787 扔公网。
-
-细节在 [docs/API.md](docs/API.md)。
+刻萌百科拿的是 `r.jina.ai` 转出来的 Markdown，不是原始 HTML，偶尔会丢表结构。
 
 ## 许可
 
-MIT。抓来的数据和投影版权归各站与原作者，这里只做接口聚合。
+MIT。
 
-投影库里那些文件的作者在文件名里写了好几遍「纯免费分享，付费购买请退款并举报」，尊重一下。
+抓来的数据和投影版权归各站和原作者。投影库那些文件的原作者在文件名里写了好几遍"纯免费分享，付费购买请退款并举报"，别拿去卖。
