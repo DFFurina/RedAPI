@@ -9,9 +9,7 @@ import argparse
 import gzip
 import hashlib
 import json
-import os
 import struct
-import sys
 import time
 from pathlib import Path
 from typing import Any

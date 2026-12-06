@@ -14,8 +14,13 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import registry
+from .adapters.konata import KonataAdapter
 from .adapters.library import LibraryAdapter, local_path
+from .adapters.mcimg import McimgAdapter
 from .adapters.mcschematic import McschematicAdapter
+from .adapters.openstmc import OpenStmcAdapter
+from .adapters.redenmc import RedenMcAdapter
+from .adapters.redstonearchive import RedstoneArchiveAdapter
 from .http import close_client, get_client
 
 VERSION = "1.0.0"
@@ -44,37 +49,18 @@ app.add_middleware(
 )
 
 
-def _boot() -> None:
-    registry.register(McschematicAdapter())
-    registry.register(LibraryAdapter())
-    try:
-        from .adapters.mcimg import McimgAdapter
-        registry.register(McimgAdapter())
-    except Exception:
-        pass
-    try:
-        from .adapters.redstonearchive import RedstoneArchiveAdapter
-        registry.register(RedstoneArchiveAdapter())
-    except Exception:
-        pass
-    try:
-        from .adapters.redenmc import RedenMcAdapter
-        registry.register(RedenMcAdapter())
-    except Exception:
-        pass
-    try:
-        from .adapters.openstmc import OpenStmcAdapter
-        registry.register(OpenStmcAdapter())
-    except Exception:
-        pass
-    try:
-        from .adapters.konata import KonataAdapter
-        registry.register(KonataAdapter())
-    except Exception:
-        pass
+ADAPTERS = (
+    McschematicAdapter,
+    McimgAdapter,
+    RedstoneArchiveAdapter,
+    RedenMcAdapter,
+    OpenStmcAdapter,
+    KonataAdapter,
+    LibraryAdapter,
+)
 
-
-_boot()
+for _a in ADAPTERS:
+    registry.register(_a())
 
 
 @app.get("/", include_in_schema=False)

@@ -30,7 +30,6 @@ _RE_LINK = re.compile(r"\[([^\]]+)\]\((https://www\.konata\.cn/wiki/([a-z0-9\-]+
 _RE_BOLD_LINK = re.compile(
     r"\[\*\*(.+?)\*\*([^\]]*)\]\((https://www\.konata\.cn/wiki/([a-z0-9\-]+)/)\)"
 )
-_RE_CAT = re.compile(r"\((https://www\.konata\.cn/wiki/category/([a-z\-]+)/)\)")
 _RE_H2 = re.compile(r"^##\s+(.+)$", re.M)
 # jina 会在开头加 Title/URL Source/Markdown Content 三行，去掉
 _RE_JINA_HEAD = re.compile(r"^(Title:.*?\n|URL Source:.*?\n|Markdown Content:\s*\n)+", re.M)
